@@ -4,6 +4,7 @@ import { niceAxis, formatMoney, formatCompact } from "../public/engine/axis.js";
 import { FALLBACK_FX, TICKER_CATALOG } from "../public/engine/catalog.js";
 import { calculatePosition } from "../public/engine/sizer.js";
 import { scoreSetup } from "../public/engine/scorer.js";
+import { evaluateTrade, summarizeJournal, tradesToCsv, parseTradesCsv, SAMPLE_TRADES } from "../public/engine/journal.js";
 
 test("niceAxis returns clean rounded ascending ticks covering [rawMin, rawMax]", () => {
   const ax = niceAxis(-14250, 287400, 4);
@@ -177,4 +178,44 @@ test("scoreSetup caps rating at PASS / POOR R:R when R:R < 1.0", () => {
   });
   const s = scoreSetup(TICKER_CATALOG.NVDA, badRrPos);
   assert.equal(s.rating, "PASS / POOR R:R");
+});
+
+test("Review Focus #2: evaluateTrade proves exact FX decomposition when USD crash wipes out stock gain", () => {
+  const trade = {
+    id: "t1", date: "2026-12-20", symbol: "NVDA", side: "LONG",
+    shares: 50, entryUsd: 100, exitUsd: 105, // +5% stock gain ($250)
+    entryFx: 400, exitFx: 368, // -8% USD/HUF crash
+    commissionUsd: 2, fxSpreadBps: 20, notes: "Breakout trade",
+  };
+  const ev = evaluateTrade(trade);
+  assert.ok(ev.stockPnlHome > 0, "Stock alpha in HUF should be positive");
+  assert.ok(ev.fxPnlHome < 0, "FX translation should be strongly negative");
+  assert.ok(ev.totalNetPnlHome < 0, "Net HUF P&L should be negative despite +5% stock gain");
+  assert.ok(
+    Math.abs((ev.stockPnlHome + ev.fxPnlHome - ev.feesHome) - ev.totalNetPnlHome) < 0.01,
+    "Exact accounting identity must hold"
+  );
+});
+
+test("summarizeJournal aggregates win rate, profit factor, FX drag, and cumulative equity curve", () => {
+  const summary = summarizeJournal(SAMPLE_TRADES);
+  assert.equal(summary.count, SAMPLE_TRADES.length);
+  assert.ok(summary.winRatePct >= 0 && summary.winRatePct <= 100);
+  assert.ok(Number.isFinite(summary.profitFactor) && summary.profitFactor > 0);
+  assert.equal(summary.equityCurve.length, SAMPLE_TRADES.length + 1);
+  assert.equal(summary.equityCurve[0].cumNetHome, 0);
+});
+
+test("tradesToCsv and parseTradesCsv round-trip safely and neutralize CSV formula injection", () => {
+  const malicious = [{
+    id: "m1", date: "2026-12-22", symbol: "MSFT", side: "LONG",
+    shares: 10, entryUsd: 400, exitUsd: 420, entryFx: 345, exitFx: 342,
+    commissionUsd: 2, fxSpreadBps: 15, notes: "=CMD|' /C calc'!A0",
+  }];
+  const csv = tradesToCsv(malicious);
+  assert.ok(!csv.includes(",=CMD"), "Formula prefix must be neutralized on export");
+  const parsed = parseTradesCsv(csv);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].symbol, "MSFT");
+  assert.equal(parsed[0].shares, 10);
 });
