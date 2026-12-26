@@ -1,0 +1,9 @@
+{
+  "name": "positionpulse",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "FX-aware trading position sizer, 0-100 multi-factor setup scorer, and FX-decomposed trade journal for non-USD US-equity traders.",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
