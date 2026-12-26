@@ -2,27 +2,27 @@ export const SAMPLE_TRADES = [
   {
     id: "tr-1", date: "2026-11-18", symbol: "NVDA", side: "LONG", currency: "HUF",
     shares: 45, entryUsd: 138.5, exitUsd: 151.2, entryFx: 356.0, exitFx: 349.5,
-    commissionUsd: 2.0, fxSpreadBps: 20, notes: "Blackwell earnings pullback reclaim",
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Blackwell earnings pullback reclaim",
   },
   {
     id: "tr-2", date: "2026-11-26", symbol: "VRT", side: "LONG", currency: "HUF",
     shares: 35, entryUsd: 115.0, exitUsd: 126.8, entryFx: 351.2, exitFx: 348.0,
-    commissionUsd: 2.0, fxSpreadBps: 20, notes: "Leading XLI sector breakout",
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Leading XLI sector breakout",
   },
   {
     id: "tr-3", date: "2026-12-04", symbol: "AMD", side: "LONG", currency: "HUF",
     shares: 40, entryUsd: 145.0, exitUsd: 138.4, entryFx: 349.0, exitFx: 346.2,
-    commissionUsd: 2.0, fxSpreadBps: 20, notes: "Stopped out — lagged SMH sector",
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Stopped out — lagged SMH sector",
   },
   {
     id: "tr-4", date: "2026-12-12", symbol: "CLS", side: "LONG", currency: "HUF",
     shares: 55, entryUsd: 94.0, exitUsd: 103.5, entryFx: 346.8, exitFx: 341.2,
-    commissionUsd: 2.0, fxSpreadBps: 20, notes: "800G switching momentum; HUF strengthened",
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "800G switching momentum; HUF strengthened",
   },
   {
     id: "tr-5", date: "2026-12-19", symbol: "ALAB", side: "LONG", currency: "HUF",
     shares: 30, entryUsd: 121.0, exitUsd: 129.6, entryFx: 344.0, exitFx: 342.5,
-    commissionUsd: 2.0, fxSpreadBps: 20, notes: "Clean 2.6R continuation setup",
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Clean 2.6R continuation setup",
   },
 ];
 
@@ -159,6 +159,38 @@ export function summarizeJournal(trades, displayCurrency, fxRates) {
     totalNetPnlHome,
     evaluated,
     equityCurve,
+  };
+}
+
+export function estimateWinRateFromJournal(trades, displayCurrency, fxRates) {
+  const summary = summarizeJournal(trades, displayCurrency, fxRates);
+  // Bayesian / Laplace smoothing against a 52% base rate (weight = 5 trades) so small samples stay realistic
+  const priorCount = 5;
+  const priorWins = 2.6;
+  const smoothed = ((summary.wins + priorWins) / (summary.count + priorCount)) * 100;
+  return {
+    autoWinRatePct: Math.max(25, Math.min(80, Number(smoothed.toFixed(1)))),
+    rawWinRatePct: Number(summary.winRatePct.toFixed(1)),
+    sampleSize: summary.count,
+  };
+}
+
+export function summarizePortfolio(accountEquityHome, trades, displayCurrency, fxRates) {
+  const eq = Number.isFinite(Number(accountEquityHome)) && Number(accountEquityHome) > 0 ? Number(accountEquityHome) : 0;
+  const summary = summarizeJournal(trades, displayCurrency, fxRates);
+  const netLiquidationHome = eq + summary.totalNetPnlHome;
+  const portfolioReturnPct = eq > 0 ? (summary.totalNetPnlHome / eq) * 100 : 0;
+  return {
+    startingEquityHome: eq,
+    netLiquidationHome,
+    portfolioReturnPct,
+    totalNetPnlHome: summary.totalNetPnlHome,
+    totalStockPnlHome: summary.totalStockPnlHome,
+    totalFxPnlHome: summary.totalFxPnlHome,
+    totalFeesHome: summary.totalFeesHome,
+    winRatePct: summary.winRatePct,
+    profitFactor: summary.profitFactor,
+    count: summary.count,
   };
 }
 

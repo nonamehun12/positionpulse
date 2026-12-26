@@ -25,7 +25,7 @@
     <div class="topbar-actions">
       <form id="tickerSearchForm" class="search-form" novalidate>
         <label class="visually-hidden" for="tickerInput">US Ticker Symbol</label>
-        <input id="tickerInput" type="text" value="NVDA" maxlength="10" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,9}" required placeholder="Ticker (e.g. NVDA)" />
+        <input id="tickerInput" type="text" value="NVDA" maxlength="10" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,9}" placeholder="Ticker (e.g. NVDA)" />
         <button type="submit" class="btn btn-primary">Analyze</button>
       </form>
       <label class="visually-hidden" for="homeCurrency">Home Account Currency</label>
@@ -41,6 +41,28 @@
   </header>
 
   <main class="shell">
+    <!-- Always-Visible IBKR Portfolio Summary Bar -->
+    <section class="portfolio-bar" aria-label="Portfolio Net Liquidation and Total P&amp;L">
+      <div class="pbar-item">
+        <span class="pbar-label">IBKR Net Liquidation</span>
+        <strong id="portNetLiqVal" class="pbar-val">—</strong>
+        <span id="portNetLiqUsd" class="pbar-sub">—</span>
+      </div>
+      <div class="pbar-item">
+        <span class="pbar-label">Total Portfolio P&amp;L</span>
+        <strong id="portTotalPnlVal" class="pbar-val pos">—</strong>
+        <span id="portReturnPct" class="pbar-sub">—</span>
+      </div>
+      <div class="pbar-item">
+        <span class="pbar-label">P&amp;L Decomposition (Stock · FX · Fees)</span>
+        <strong id="portDecompVal" class="pbar-val-sm">—</strong>
+        <span id="portWinPfVal" class="pbar-sub">—</span>
+      </div>
+      <div class="pbar-actions">
+        <button id="jumpJournalBtn" type="button" class="btn btn-secondary btn-sm">Open Portfolio &amp; Backtester →</button>
+      </div>
+    </section>
+
     <!-- Top Live Signal Strip -->
     <section class="kpi-strip" aria-label="Active Setup Key Metrics">
       <article class="kpi-card">
@@ -90,6 +112,15 @@
 
         <div id="sizerError" class="alert-box alert-danger" role="alert" hidden></div>
 
+        <div class="field tier-field">
+          <label for="feeTierSelect">Broker Fee &amp; FX Preset</label>
+          <select id="feeTierSelect">
+            <option value="ibkr_tiered" selected>IBKR Tiered + Auto-FX ($0.70 RT · 3 bps)</option>
+            <option value="ibkr_fixed">IBKR Fixed + Spot FX ($2.00 RT · 2 bps)</option>
+            <option value="retail_bank">Retail Broker / Bank ($2.00 RT · 20 bps)</option>
+          </select>
+        </div>
+
         <div class="input-grid">
           <div class="field">
             <label for="accountEquity">Account Equity (<span id="eqCurrLabel">HUF</span>)</label>
@@ -117,19 +148,28 @@
           </div>
           <div class="field">
             <label for="commissionUsd">IBKR Round-Trip Fee ($)</label>
-            <input id="commissionUsd" type="number" min="0" step="any" value="2.00" required />
+            <input id="commissionUsd" type="number" min="0" step="any" value="0.70" required />
           </div>
           <div class="field">
-            <label for="fxSpreadBps">FX Spread (bps, 20 = 0.2%)</label>
-            <input id="fxSpreadBps" type="number" min="0" max="300" step="any" value="20" required />
+            <label for="fxSpreadBps">FX Spread (bps, 3 = 0.03%)</label>
+            <input id="fxSpreadBps" type="number" min="0" max="300" step="any" value="3" required />
           </div>
           <div class="field">
-            <label for="winRatePct">Est. Win Rate (% for Kelly)</label>
-            <input id="winRatePct" type="number" min="10" max="90" step="1" value="54" required />
+            <div class="field-label-row">
+              <label for="winRatePct">Win Rate (% Kelly)</label>
+              <label class="inline-check"><input id="winRateAutoToggle" type="checkbox" checked /> Auto</label>
+            </div>
+            <input id="winRatePct" type="number" min="10" max="90" step="0.5" value="66" required />
           </div>
           <div class="field">
-            <label for="daysToEarningsInput">Days to Earnings</label>
-            <input id="daysToEarningsInput" type="number" min="0" max="120" step="1" value="58" required />
+            <div class="field-label-row">
+              <label for="daysToEarningsInput">Next Earnings</label>
+              <span id="autoEarningsTag" class="meta-tag">Auto</span>
+            </div>
+            <div class="earnings-auto-box">
+              <input id="daysToEarningsInput" type="number" min="0" max="120" step="1" value="58" readonly aria-label="Automatic days to earnings" />
+              <button id="simEarningsTrapBtn" type="button" class="btn btn-secondary btn-xs" title="Toggle 3-day earnings gap stress test">3d Stress</button>
+            </div>
           </div>
         </div>
 
@@ -189,6 +229,33 @@
             </article>
           </div>
 
+          <article class="subcard prob-card">
+            <div class="panel-head compact">
+              <div>
+                <h3>Catch-Up Potential Gain &amp; Target Hit Probability</h3>
+                <p class="subcard-sub">Mean-reversion gain from ATH pullback + sector lag combined with first-passage target hit chances</p>
+              </div>
+              <span id="probEdgeBadge" class="badge badge-good">—</span>
+            </div>
+            <div class="prob-grid">
+              <div class="prob-metric">
+                <span class="prob-label">Blended Catch-Up Potential</span>
+                <strong id="probPotentialVal" class="prob-big pos">—</strong>
+                <span id="probPotentialBreak" class="prob-sub">—</span>
+              </div>
+              <div class="prob-metric">
+                <span class="prob-label">Chance of Hitting Target</span>
+                <strong id="probChanceVal" class="prob-big">—</strong>
+                <span id="probBreakevenSub" class="prob-sub">—</span>
+              </div>
+              <div class="prob-metric">
+                <span class="prob-label">Expected Value (EV) / Trade</span>
+                <strong id="probEvVal" class="prob-big">—</strong>
+                <span id="probEvSub" class="prob-sub">—</span>
+              </div>
+            </div>
+          </article>
+
           <div class="pillars-section">
             <div class="panel-head compact">
               <h3>5-Pillar Conviction Breakdown (0–100)</h3>
@@ -223,6 +290,29 @@
               </div>
             </div>
             <svg id="equitySvg" viewBox="0 0 820 220" role="img" aria-label="Cumulative equity curve chart"></svg>
+          </article>
+
+          <!-- Historical Backward Trade Backtester -->
+          <article class="subcard backtest-card">
+            <div class="panel-head compact">
+              <div>
+                <h3>Historical Backward Trade Backtester (Live Price + Historical ECB FX)</h3>
+                <p class="subcard-sub">Test any past US equity entry/exit date with real historical USD/Home FX rates &amp; IBKR fees</p>
+              </div>
+              <span id="btSourceBadge" class="meta-tag">Ready</span>
+            </div>
+            <form id="backtestForm" class="bt-grid" novalidate>
+              <input id="btTicker" type="text" value="NVDA" maxlength="10" placeholder="Ticker" aria-label="Backtest ticker" />
+              <input id="btStart" type="date" value="2026-10-15" aria-label="Backtest entry date" />
+              <input id="btEnd" type="date" value="2026-12-24" aria-label="Backtest exit date" />
+              <select id="btSide" aria-label="Backtest side"><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
+              <input id="btShares" type="number" min="1" step="1" value="25" placeholder="Shares" aria-label="Backtest shares" />
+              <button id="runBacktestBtn" type="submit" class="btn btn-primary btn-sm">Run Backtest</button>
+            </form>
+            <div id="btResultBox" class="bt-result" hidden>
+              <div id="btSummaryLine" class="bt-summary-line"></div>
+              <button id="commitBacktestBtn" type="button" class="btn btn-accent btn-sm">+ Add to Portfolio Journal</button>
+            </div>
           </article>
 
           <form id="tradeForm" class="trade-form" novalidate>

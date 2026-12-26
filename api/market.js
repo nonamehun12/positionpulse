@@ -40,15 +40,69 @@ async function fetchChartSeries(fetchImpl, symbol) {
   if (!res.ok) throw new Error(`Chart HTTP ${res.status}`);
   const json = await res.json();
   const result = json?.chart?.result?.[0];
-  const closes = (result?.indicators?.quote?.[0]?.close || []).filter((v) => typeof v === "number" && Number.isFinite(v));
+  const quote = result?.indicators?.quote?.[0] || {};
+  const rawCloses = quote.close || [];
+  const rawHighs = quote.high || [];
+  const rawLows = quote.low || [];
+  const bars = [];
+  for (let i = 0; i < rawCloses.length; i++) {
+    const c = rawCloses[i];
+    if (typeof c === "number" && Number.isFinite(c) && c > 0) {
+      const h = typeof rawHighs[i] === "number" && Number.isFinite(rawHighs[i]) ? rawHighs[i] : c;
+      const l = typeof rawLows[i] === "number" && Number.isFinite(rawLows[i]) ? rawLows[i] : c;
+      bars.push({ c, h, l });
+    }
+  }
   const meta = result?.meta || {};
-  if (!closes.length) throw new Error("Empty chart closes");
+  if (!bars.length) throw new Error("Empty chart closes");
+  const closes = bars.map((b) => b.c);
   const last = Number(meta.regularMarketPrice || closes[closes.length - 1]);
   const idx1m = Math.max(0, closes.length - 22);
-  const ret1m = ((last - closes[idx1m]) / closes[idx1m]) * 100;
-  const ret3m = ((last - closes[0]) / closes[0]) * 100;
+  const ret1m = closes[idx1m] > 0 ? ((last - closes[idx1m]) / closes[idx1m]) * 100 : 0;
+  const ret3m = closes[0] > 0 ? ((last - closes[0]) / closes[0]) * 100 : 0;
   const high52 = Number(meta.fiftyTwoWeekHigh || Math.max(...closes));
-  return { last, ret1m, ret3m, high52 };
+
+  // Compute 14-day True Range % (ATR%) from live OHLC bars
+  const atrWindow = bars.slice(-15);
+  let trSum = 0;
+  let trCount = 0;
+  for (let i = 1; i < atrWindow.length; i++) {
+    const prevC = atrWindow[i - 1].c;
+    const { h, l, c } = atrWindow[i];
+    const tr = Math.max(h - l, Math.abs(h - prevC), Math.abs(l - prevC));
+    if (c > 0 && tr > 0) {
+      trSum += (tr / c) * 100;
+      trCount++;
+    }
+  }
+  const atrPct = trCount >= 5 ? Math.max(0.5, Math.min(12, Number((trSum / trCount).toFixed(2)))) : null;
+
+  // Daily returns array for live Beta calculation
+  const dailyReturns = [];
+  for (let i = 1; i < closes.length; i++) {
+    dailyReturns.push((closes[i] - closes[i - 1]) / closes[i - 1]);
+  }
+  return { last, ret1m, ret3m, high52, atrPct, dailyReturns };
+}
+
+function computeBeta(stockRets, benchRets) {
+  const n = Math.min(stockRets?.length || 0, benchRets?.length || 0);
+  if (n < 10) return null;
+  const xs = benchRets.slice(-n);
+  const ys = stockRets.slice(-n);
+  const meanX = xs.reduce((a, b) => a + b, 0) / n;
+  const meanY = ys.reduce((a, b) => a + b, 0) / n;
+  let cov = 0;
+  let varX = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - meanX;
+    cov += dx * (ys[i] - meanY);
+    varX += dx * dx;
+  }
+  if (varX <= 1e-10) return null;
+  const beta = cov / varX;
+  if (!Number.isFinite(beta)) return null;
+  return Math.max(0.35, Math.min(3.2, Number(beta.toFixed(2))));
 }
 
 export function createMarketHandler({ fetchImpl = fetch } = {}) {
@@ -106,6 +160,9 @@ export function createMarketHandler({ fetchImpl = fetch } = {}) {
         : Number(Math.max(stockData.high52, baseSnap.price).toFixed(2));
       baseSnap.stockRet1m = Number(stockData.ret1m.toFixed(2));
       baseSnap.stockRet3m = Number(stockData.ret3m.toFixed(2));
+      if (stockData.atrPct !== null) {
+        baseSnap.atrPct = stockData.atrPct;
+      }
       if (!isCatalog) {
         baseSnap.analystTarget = Number((baseSnap.price * 1.18).toFixed(2));
       }
@@ -115,6 +172,10 @@ export function createMarketHandler({ fetchImpl = fetch } = {}) {
       const sectorData = sectorRes.value;
       baseSnap.sectorRet1m = Number(sectorData.ret1m.toFixed(2));
       baseSnap.sectorRet3m = Number(sectorData.ret3m.toFixed(2));
+      if (!isCatalog && stockRes.status === "fulfilled") {
+        const liveBeta = computeBeta(stockRes.value.dailyReturns, sectorData.dailyReturns);
+        if (liveBeta !== null) baseSnap.beta = liveBeta;
+      }
       sectorSource = "live";
     }
 

@@ -6,6 +6,27 @@ export const FALLBACK_FX = {
   CHF: 0.88,
 };
 
+export const IBKR_FEE_TIERS = {
+  ibkr_tiered: {
+    id: "ibkr_tiered",
+    label: "IBKR Tiered + Auto-FX ($0.70 RT · 3 bps)",
+    commissionUsd: 0.7,
+    fxSpreadBps: 3,
+  },
+  ibkr_fixed: {
+    id: "ibkr_fixed",
+    label: "IBKR Fixed + Spot FX ($2.00 RT · 2 bps)",
+    commissionUsd: 2.0,
+    fxSpreadBps: 2,
+  },
+  retail_bank: {
+    id: "retail_bank",
+    label: "Retail Broker / Bank ($2.00 RT · 20 bps)",
+    commissionUsd: 2.0,
+    fxSpreadBps: 20,
+  },
+};
+
 export const TICKER_CATALOG = {
   NVDA: {
     symbol: "NVDA", name: "NVIDIA Corp.", sector: "Semiconductors", sectorEtf: "SMH",

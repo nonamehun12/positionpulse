@@ -3,6 +3,9 @@
   "functions": {
     "api/market.js": {
       "includeFiles": "public/engine/**"
+    },
+    "api/backtest.js": {
+      "includeFiles": "public/engine/**"
     }
   },
   "headers": [

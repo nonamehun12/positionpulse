@@ -1,11 +1,18 @@
 import { niceAxis, formatMoney, formatCompact } from "/engine/axis.js";
-import { FALLBACK_FX, TICKER_CATALOG, createCustomTicker } from "/engine/catalog.js";
+import { FALLBACK_FX, IBKR_FEE_TIERS, TICKER_CATALOG, createCustomTicker } from "/engine/catalog.js";
 import { calculatePosition } from "/engine/sizer.js";
 import { scoreSetup } from "/engine/scorer.js";
-import { SAMPLE_TRADES, summarizeJournal, tradesToCsv, parseTradesCsv } from "/engine/journal.js";
+import {
+  SAMPLE_TRADES,
+  summarizeJournal,
+  estimateWinRateFromJournal,
+  summarizePortfolio,
+  tradesToCsv,
+  parseTradesCsv,
+} from "/engine/journal.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const STORAGE_KEY = "positionpulse_trades_v1";
+const STORAGE_KEY = "positionpulse_trades_v2";
 
 const state = {
   homeCurrency: "HUF",
@@ -16,6 +23,8 @@ const state = {
   isCustom: false,
   ticker: { ...TICKER_CATALOG.NVDA },
   side: "LONG",
+  simEarningsTrap: false,
+  lastBacktest: null,
   trades: loadTrades(),
 };
 
@@ -123,7 +132,36 @@ function applyAutoLevels(ticker) {
     document.getElementById("stopUsd").value = (p * (1 + stopDist)).toFixed(2);
     document.getElementById("targetUsd").value = (p * (1 - stopDist * 2.5)).toFixed(2);
   }
-  document.getElementById("daysToEarningsInput").value = String(ticker.daysToEarnings);
+  document.getElementById("daysToEarningsInput").value = String(state.simEarningsTrap ? 3 : ticker.daysToEarnings);
+  document.getElementById("autoEarningsTag").textContent = state.simEarningsTrap ? "Stress: 3d" : `Auto: ${ticker.daysToEarnings}d`;
+  document.getElementById("btTicker").value = ticker.symbol;
+}
+
+function syncAutoWinRate() {
+  const autoBox = document.getElementById("winRateAutoToggle");
+  if (!autoBox.checked) return;
+  const est = estimateWinRateFromJournal(state.trades, state.homeCurrency, state.fxRates);
+  document.getElementById("winRatePct").value = String(est.autoWinRatePct);
+}
+
+function renderPortfolioBar(inputs) {
+  const curr = state.homeCurrency;
+  const port = summarizePortfolio(inputs.accountEquityHome, state.trades, curr, state.fxRates);
+  const fx = Math.max(0.0001, inputs.fxRate || 1);
+  document.getElementById("portNetLiqVal").textContent = formatMoney(port.netLiquidationHome, curr);
+  document.getElementById("portNetLiqUsd").textContent =
+    curr === "USD" ? `Start: ${formatMoney(port.startingEquityHome, "USD")}` : `≈ ${formatMoney(port.netLiquidationHome / fx, "USD")} USD equiv.`;
+
+  const pnlNode = document.getElementById("portTotalPnlVal");
+  pnlNode.textContent = `${port.totalNetPnlHome >= 0 ? "+" : ""}${formatMoney(port.totalNetPnlHome, curr)}`;
+  pnlNode.className = port.totalNetPnlHome >= 0 ? "pbar-val pos" : "pbar-val neg";
+  document.getElementById("portReturnPct").textContent =
+    `${port.portfolioReturnPct >= 0 ? "+" : ""}${port.portfolioReturnPct.toFixed(2)}% realized on ${port.count} trade(s)`;
+
+  document.getElementById("portDecompVal").textContent =
+    `Stock ${port.totalStockPnlHome >= 0 ? "+" : ""}${formatCompact(port.totalStockPnlHome, curr)} · FX ${port.totalFxPnlHome >= 0 ? "+" : ""}${formatCompact(port.totalFxPnlHome, curr)} · Fees -${formatCompact(port.totalFeesHome, curr)}`;
+  document.getElementById("portWinPfVal").textContent =
+    `Journal Win Rate ${port.winRatePct.toFixed(0)}% · Profit Factor ${port.profitFactor.toFixed(2)}`;
 }
 
 async function fetchMarketData(symbol, base) {
@@ -180,10 +218,13 @@ async function fetchMarketData(symbol, base) {
 }
 
 function renderAll() {
+  syncAutoWinRate();
   const inputs = readSizerInputs();
   const activeTicker = { ...state.ticker, price: inputs.entryUsd > 0 ? inputs.entryUsd : state.ticker.price, daysToEarnings: inputs.daysToEarnings };
   const pos = calculatePosition(inputs);
   const score = scoreSetup(activeTicker, pos);
+
+  renderPortfolioBar(inputs);
 
   document.getElementById("eqCurrLabel").textContent = state.homeCurrency;
   document.getElementById("fxCurrLabel").textContent = state.homeCurrency;
@@ -248,9 +289,33 @@ function renderAll() {
 
   renderLadderSvg(inputs, pos, state.ticker);
   renderSectorSvg(state.ticker);
+  renderProbabilityCard(score.potential, state.homeCurrency);
   renderPillars(score.pillars);
   renderJournal();
   renderWatchlist(inputs);
+}
+
+function renderProbabilityCard(pot, curr) {
+  if (!pot) return;
+  const edgeBadge = document.getElementById("probEdgeBadge");
+  edgeBadge.textContent = `${pot.probabilityEdgePct >= 0 ? "+" : ""}${pot.probabilityEdgePct.toFixed(1)}% Edge vs. Breakeven`;
+  edgeBadge.className = pot.probabilityEdgePct >= 5 ? "badge badge-good" : pot.probabilityEdgePct >= 0 ? "badge badge-warn" : "badge badge-bad";
+
+  const potVal = document.getElementById("probPotentialVal");
+  potVal.textContent = `${pot.blendedPotentialGainPct >= 0 ? "+" : ""}${pot.blendedPotentialGainPct.toFixed(1)}% ($${pot.impliedCatchUpTargetUsd.toFixed(2)})`;
+  potVal.className = pot.blendedPotentialGainPct >= 0 ? "prob-big pos" : "prob-big neg";
+  document.getElementById("probPotentialBreak").textContent =
+    `Street ${pot.analystGainPct >= 0 ? "+" : ""}${pot.analystGainPct.toFixed(1)}% · ATH Reclaim +${pot.athReclaimGainPct.toFixed(1)}% · Sector Catch-Up +${pot.sectorCatchUpGainPct.toFixed(1)}%`;
+
+  document.getElementById("probChanceVal").textContent = `${pot.targetHitChancePct.toFixed(1)}%`;
+  document.getElementById("probBreakevenSub").textContent =
+    `Breakeven Win Rate Needed: ${pot.breakevenChancePct.toFixed(1)}%`;
+
+  const evVal = document.getElementById("probEvVal");
+  evVal.textContent = `${pot.expectedValueHome >= 0 ? "+" : ""}${formatMoney(pot.expectedValueHome, curr)}`;
+  evVal.className = pot.expectedValueHome >= 0 ? "prob-big pos" : "prob-big neg";
+  document.getElementById("probEvSub").textContent =
+    `Expected Value per Trade (${pot.expectedValueUsd >= 0 ? "+" : ""}${formatMoney(pot.expectedValueUsd, "USD")})`;
 }
 
 function renderLadderSvg(inputs, pos, ticker) {
@@ -405,7 +470,7 @@ function renderJournal() {
     rmBtn.addEventListener("click", () => {
       state.trades = state.trades.filter((x) => x.id !== t.id);
       saveTrades();
-      renderJournal();
+      renderAll();
       showToast(`Removed ${t.symbol} trade from journal`);
     });
     actTd.appendChild(rmBtn);
@@ -550,6 +615,92 @@ function bindEvents() {
     fetchMarketData(raw, state.homeCurrency);
   });
 
+  // Jump to Portfolio & Backtester from Top Bar
+  document.getElementById("jumpJournalBtn").addEventListener("click", () => {
+    selectTab("tab-btn-journal");
+  });
+
+  // Broker Fee & FX Preset selector
+  document.getElementById("feeTierSelect").addEventListener("change", (e) => {
+    const tier = IBKR_FEE_TIERS[e.target.value];
+    if (!tier) return;
+    document.getElementById("commissionUsd").value = tier.commissionUsd.toFixed(2);
+    document.getElementById("fxSpreadBps").value = state.homeCurrency === "USD" ? "0" : String(tier.fxSpreadBps);
+    renderAll();
+    showToast(`Applied ${tier.label}`);
+  });
+
+  // Auto Win Rate toggle & manual override
+  document.getElementById("winRateAutoToggle").addEventListener("change", () => {
+    renderAll();
+  });
+  document.getElementById("winRatePct").addEventListener("input", () => {
+    document.getElementById("winRateAutoToggle").checked = false;
+  });
+
+  // Simulate Earnings Trap (3d) stress toggle
+  document.getElementById("simEarningsTrapBtn").addEventListener("click", (e) => {
+    state.simEarningsTrap = !state.simEarningsTrap;
+    e.currentTarget.className = state.simEarningsTrap ? "btn btn-secondary btn-xs trap-active" : "btn btn-secondary btn-xs";
+    e.currentTarget.textContent = state.simEarningsTrap ? "Reset Auto" : "3d Stress";
+    document.getElementById("daysToEarningsInput").value = String(state.simEarningsTrap ? 3 : state.ticker.daysToEarnings);
+    document.getElementById("autoEarningsTag").textContent = state.simEarningsTrap ? "Stress: 3d" : `Auto: ${state.ticker.daysToEarnings}d`;
+    renderAll();
+  });
+
+  // Historical Backward Trade Backtester
+  document.getElementById("backtestForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const sym = document.getElementById("btTicker").value.trim().toUpperCase();
+    const start = document.getElementById("btStart").value;
+    const end = document.getElementById("btEnd").value;
+    const side = document.getElementById("btSide").value === "SHORT" ? "SHORT" : "LONG";
+    const shares = Math.max(1, Math.floor(Number(document.getElementById("btShares").value) || 25));
+    if (!/^[A-Z0-9][A-Z0-9.-]{0,9}$/.test(sym)) {
+      showToast("Enter a valid US ticker to backtest");
+      return;
+    }
+    if (!start || !end || start >= end) {
+      showToast("Start date must be strictly before End date");
+      return;
+    }
+
+    const badge = document.getElementById("btSourceBadge");
+    badge.textContent = "Running…";
+    const comm = parseNonNeg(document.getElementById("commissionUsd").value, 0.7);
+    const spread = state.homeCurrency === "USD" ? 0 : parseNonNeg(document.getElementById("fxSpreadBps").value, 3);
+
+    try {
+      const qs = new URLSearchParams({
+        ticker: sym,
+        start,
+        end,
+        base: state.homeCurrency,
+        side,
+        shares: String(shares),
+        commissionUsd: String(comm),
+        fxSpreadBps: String(spread),
+      });
+      const res = await fetch(`/api/backtest?${qs.toString()}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Backtest failed");
+      state.lastBacktest = data;
+      badge.textContent = data.priceSource === "live" && data.fxSource === "live" ? "Live Historical Data" : "Snapshot Backtest";
+      renderBacktestResult(data, state.homeCurrency);
+    } catch (err) {
+      badge.textContent = "Error";
+      showToast(err.message || "Could not run backtest");
+    }
+  });
+
+  document.getElementById("commitBacktestBtn").addEventListener("click", () => {
+    if (!state.lastBacktest?.trade) return;
+    state.trades.push({ ...state.lastBacktest.trade, id: `bt-${Date.now()}` });
+    saveTrades();
+    renderAll();
+    showToast(`Added backtested ${state.lastBacktest.trade.symbol} trade to portfolio journal`);
+  });
+
   // Home currency switch
   document.getElementById("homeCurrency").addEventListener("change", (e) => {
     state.homeCurrency = e.target.value;
@@ -559,10 +710,11 @@ function bindEvents() {
     const rate = state.fxRates[state.homeCurrency] || 1;
     document.getElementById("fxRateInput").value = state.homeCurrency === "HUF" ? rate.toFixed(2) : rate.toFixed(4);
     const spreadInput = document.getElementById("fxSpreadBps");
+    const activeTier = IBKR_FEE_TIERS[document.getElementById("feeTierSelect").value] || IBKR_FEE_TIERS.ibkr_tiered;
     if (state.homeCurrency === "USD") {
       spreadInput.value = "0";
     } else if (Number(spreadInput.value) === 0) {
-      spreadInput.value = "20";
+      spreadInput.value = String(activeTier.fxSpreadBps);
     }
     renderAll();
   });
@@ -639,7 +791,7 @@ function bindEvents() {
     };
     state.trades.push(trade);
     saveTrades();
-    renderJournal();
+    renderAll();
     showToast(`Logged ${trade.symbol} (${trade.shares} sh) to FX Trade Journal`);
   });
 
@@ -667,7 +819,7 @@ function bindEvents() {
         const fresh = imported.filter((t) => !existingKeys.has(keyOf(t)));
         state.trades = [...state.trades, ...fresh];
         saveTrades();
-        renderJournal();
+        renderAll();
         showToast(`Appended ${fresh.length} new trade(s) from ${file.name} (${state.trades.length} total)`);
       } else {
         showToast("No valid trade rows found in CSV");
@@ -676,6 +828,22 @@ function bindEvents() {
     reader.readAsText(file);
     e.target.value = "";
   });
+}
+
+function renderBacktestResult(data, curr) {
+  const box = document.getElementById("btResultBox");
+  const line = document.getElementById("btSummaryLine");
+  clearNode(line);
+  const m = data.metrics;
+  const fxDec = curr === "HUF" ? 1 : 3;
+  line.appendChild(el("span", "", `${data.trade.symbol} ${data.trade.side} (${data.startDate}→${data.endDate}): $${data.trade.entryUsd.toFixed(2)}→$${data.trade.exitUsd.toFixed(2)}`));
+  line.appendChild(el("span", "", `FX ${data.trade.entryFx.toFixed(fxDec)}→${data.trade.exitFx.toFixed(fxDec)}`));
+  line.appendChild(el("span", m.stockPnlHome >= 0 ? "pos" : "neg", `Stock ${m.stockPnlHome >= 0 ? "+" : ""}${formatMoney(m.stockPnlHome, curr)}`));
+  line.appendChild(el("span", m.fxPnlHome >= 0 ? "pos" : "neg", `FX ${m.fxPnlHome >= 0 ? "+" : ""}${formatMoney(m.fxPnlHome, curr)}`));
+  line.appendChild(el("span", "neg", `Fees -${formatMoney(m.feesHome, curr)}`));
+  line.appendChild(el("span", m.totalNetPnlHome >= 0 ? "pos" : "neg", `Net ${m.totalNetPnlHome >= 0 ? "+" : ""}${formatMoney(m.totalNetPnlHome, curr)}`));
+  line.appendChild(el("span", "muted-cell", `Peak +${data.peakGainPct.toFixed(1)}% · Max DD ${data.maxDrawdownPct.toFixed(1)}%`));
+  box.hidden = false;
 }
 
 bindEvents();

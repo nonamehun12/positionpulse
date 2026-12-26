@@ -133,6 +133,59 @@ export function scoreSetup(ticker, position) {
     rating = "NEUTRAL / SELECTIVE";
   }
 
+  // Catch-Up Potential Gain & IBKR-Style Target Hit Probability
+  // Recognizes that ATH pullbacks + lagging the sector ETF on quality names create asymmetric mean-reversion upside
+  const qualityFactor = Math.max(0.35, Math.min(1.0, (clamp(analystBuyPct) * 0.6 + clamp(newsSentiment) * 0.4) / 100));
+  let athReclaimGainPct = 0;
+  let sectorCatchUpGainPct = 0;
+  let analystGainPct = 0;
+  let blendedPotentialGainPct = 0;
+
+  if (!isShort) {
+    analystGainPct = Math.max(-25, Math.min(80, analystUpsidePct));
+    const drawdownAbs = Math.max(0, -distFromAthPct);
+    // Partial mean-reversion toward ATH (higher conviction = higher reclaim share, capped at +35%)
+    athReclaimGainPct = drawdownAbs >= 3 ? Math.min(35, drawdownAbs * (0.42 + qualityFactor * 0.28)) : 0;
+    // Sector lag catch-up: lagging sector ETF on quality stock adds positive mean-reversion gain
+    sectorCatchUpGainPct = blendedRs < -1 ? Math.min(20, Math.abs(blendedRs) * (0.55 + qualityFactor * 0.35)) : 0;
+    blendedPotentialGainPct = Math.max(
+      -15,
+      Math.min(85, analystGainPct * 0.45 + (athReclaimGainPct + sectorCatchUpGainPct) * 0.55)
+    );
+  } else {
+    analystGainPct = Math.max(-25, Math.min(80, -analystUpsidePct));
+    // Short mean-reversion: stocks extended near ATH or sharply ahead of sector have fade potential
+    athReclaimGainPct = distFromAthPct >= -8 ? Math.min(22, (10 + distFromAthPct) * 1.4) : 0;
+    sectorCatchUpGainPct = blendedRs > 2 ? Math.min(20, blendedRs * 0.6) : 0;
+    blendedPotentialGainPct = Math.max(
+      -15,
+      Math.min(75, analystGainPct * 0.45 + (athReclaimGainPct + sectorCatchUpGainPct) * 0.55)
+    );
+  }
+
+  // First-Passage Target Hit Probability (zero-drift barrier = 1 / (1 + R:R), tilted by Setup Score + Catch-Up Alpha)
+  const validRr = position?.valid && rr > 0 ? rr : 1;
+  const breakevenChancePct = 100 / (1 + validRr);
+  const scoreTilt = ((totalScore - 50) / 50) * 11; // +/-11% from multi-factor quality
+  const catchUpTilt = Math.max(-6, Math.min(8, (blendedPotentialGainPct - 10) * 0.25));
+  const noisePenalty = position?.stopTooTight ? -11 : 0;
+  const earningsPenalty = position?.earningsTrap ? -7 : 0;
+  const targetHitChancePct = Math.max(
+    8,
+    Math.min(84, Number((breakevenChancePct + scoreTilt + catchUpTilt + noisePenalty + earningsPenalty).toFixed(1)))
+  );
+  const probabilityEdgePct = Number((targetHitChancePct - breakevenChancePct).toFixed(1));
+  const pWin = targetHitChancePct / 100;
+  const expectedValueHome = position?.valid
+    ? pWin * Number(position.rewardHome || 0) - (1 - pWin) * Number(position.riskHome || 0)
+    : 0;
+  const expectedValueUsd = position?.valid
+    ? pWin * Number(position.rewardUsd || 0) - (1 - pWin) * Number(position.riskUsd || 0)
+    : 0;
+  const impliedCatchUpTargetUsd = Number(
+    (price * (isShort ? 1 - blendedPotentialGainPct / 100 : 1 + blendedPotentialGainPct / 100)).toFixed(2)
+  );
+
   return {
     totalScore,
     rating,
@@ -143,5 +196,17 @@ export function scoreSetup(ticker, position) {
     analystUpsidePct,
     pillars,
     warnings,
+    potential: {
+      analystGainPct: Number(analystGainPct.toFixed(1)),
+      athReclaimGainPct: Number(athReclaimGainPct.toFixed(1)),
+      sectorCatchUpGainPct: Number(sectorCatchUpGainPct.toFixed(1)),
+      blendedPotentialGainPct: Number(blendedPotentialGainPct.toFixed(1)),
+      impliedCatchUpTargetUsd,
+      targetHitChancePct,
+      breakevenChancePct: Number(breakevenChancePct.toFixed(1)),
+      probabilityEdgePct,
+      expectedValueUsd: Number(expectedValueUsd.toFixed(2)),
+      expectedValueHome: Number(expectedValueHome.toFixed(2)),
+    },
   };
 }
