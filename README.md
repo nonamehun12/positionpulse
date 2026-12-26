@@ -1,8 +1,8 @@
 # PositionPulse — FX-Aware Trading Position Sizer, 0–100 Setup Scorer & Trade Journal
 
 **Built for Global FinTech Innovation Challenge 2026 & ArgosX Most Secure Build**  
-- **Live App (Vercel):** *(updated upon production deploy)*
-- **Automated Test Suite:** `npm test` (**21 / 21 tests passing**, zero runtime dependencies)
+- **Live App (Vercel):** https://positionpulse.vercel.app
+- **Automated Test Suite:** `npm test` (**27 / 27 tests passing**, zero runtime dependencies)
 
 ## Problem
 Non-USD traders trading US equities (e.g., HUF, EUR, GBP, or CHF-denominated Interactive Brokers accounts) face two blind spots:
