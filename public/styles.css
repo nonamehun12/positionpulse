@@ -10,6 +10,8 @@
   --accent: light-dark(#0369a1, #38bdf8);
   --accent-soft: light-dark(rgba(3, 105, 161, 0.1), rgba(56, 189, 248, 0.14));
   --btn-primary-fg: light-dark(#ffffff, #05131f);
+  --long-active-fg: light-dark(#ffffff, #041d15);
+  --short-active-fg: light-dark(#ffffff, #1f0308);
   --svg-rail: light-dark(#cbd5e1, #1e293b);
   --svg-grid: light-dark(#cbd5e1, #22324d);
   --svg-axis: light-dark(#475569, #94a3b8);
@@ -255,8 +257,8 @@ input:user-valid {
   font-weight: 800;
   cursor: pointer;
 }
-.side-btn.active { background: var(--green); color: #041d15; }
-.side-btn.short-active { background: var(--red); color: #fff; }
+.side-btn.active { background: var(--green); color: var(--long-active-fg); }
+.side-btn.short-active { background: var(--red); color: var(--short-active-fg); }
 
 .input-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

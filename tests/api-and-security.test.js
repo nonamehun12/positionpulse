@@ -199,3 +199,52 @@ test("Review #6, #7 & #9: HTML step/a11y attributes, zero fee/spread preservatio
   assert.ok(js.includes('setAttribute("aria-invalid"'), "app.js must sync aria-invalid on invalid sizer inputs");
   assert.ok(css.includes("attr(data-label)"), "Stacked responsive table must render data-label via ::before");
 });
+
+function hexToRelLum(hex) {
+  const n = parseInt(hex.replace("#", ""), 16);
+  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+function contrastRatio(hexA, hexB) {
+  const l1 = hexToRelLum(hexA);
+  const l2 = hexToRelLum(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+test("ArgosX #1–#5: SHORT/LONG button contrast >= 4.5:1, Open Graph + canonical tags, robots.txt & sitemap.xml", () => {
+  const html = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "public/styles.css"), "utf8");
+
+  // #1: WCAG AA contrast >= 4.5:1 for side-btn.short-active and side-btn.active in BOTH light & dark modes
+  const shortFgMatch = css.match(/--short-active-fg:\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)/);
+  const longFgMatch = css.match(/--long-active-fg:\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)/);
+  const redMatch = css.match(/--red:\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)/);
+  const greenMatch = css.match(/--green:\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)/);
+  assert.ok(shortFgMatch && longFgMatch && redMatch && greenMatch, "Theme-aware LONG/SHORT button foreground variables required");
+  assert.ok(contrastRatio(redMatch[1], shortFgMatch[1]) >= 4.5, "Light mode SHORT contrast must be >= 4.5:1");
+  assert.ok(contrastRatio(redMatch[2], shortFgMatch[2]) >= 4.5, "Dark mode SHORT contrast must be >= 4.5:1");
+  assert.ok(contrastRatio(greenMatch[1], longFgMatch[1]) >= 4.5, "Light mode LONG contrast must be >= 4.5:1");
+  assert.ok(contrastRatio(greenMatch[2], longFgMatch[2]) >= 4.5, "Dark mode LONG contrast must be >= 4.5:1");
+  assert.ok(css.includes("color: var(--short-active-fg)"), ".side-btn.short-active must use var(--short-active-fg)");
+
+  // #2: Open Graph tags + og-image asset
+  assert.ok(/property="og:title"/.test(html), "Missing og:title");
+  assert.ok(/property="og:description"/.test(html), "Missing og:description");
+  assert.ok(/property="og:image"/.test(html), "Missing og:image");
+  assert.ok(fs.existsSync(path.join(ROOT, "public/og-image.png")), "Missing public/og-image.png");
+
+  // #3: Canonical link
+  assert.ok(/<link\s+rel="canonical"\s+href="https:\/\/positionpulse\.vercel\.app\/"\s*\/?>/.test(html), "Missing canonical link");
+
+  // #4 & #5: robots.txt and sitemap.xml
+  const robotsPath = path.join(ROOT, "public/robots.txt");
+  const sitemapPath = path.join(ROOT, "public/sitemap.xml");
+  assert.ok(fs.existsSync(robotsPath), "Missing public/robots.txt");
+  assert.ok(fs.readFileSync(robotsPath, "utf8").includes("Sitemap: https://positionpulse.vercel.app/sitemap.xml"));
+  assert.ok(fs.existsSync(sitemapPath), "Missing public/sitemap.xml");
+  assert.ok(fs.readFileSync(sitemapPath, "utf8").includes("<loc>https://positionpulse.vercel.app/</loc>"));
+});
