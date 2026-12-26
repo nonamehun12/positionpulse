@@ -19,7 +19,7 @@ async function fetchWithTimeout(fetchImpl, url, timeoutMs = 3500) {
 async function fetchLiveFx(fetchImpl) {
   const res = await fetchWithTimeout(
     fetchImpl,
-    "https://api.frankfurter.app/latest?from=USD&to=HUF,EUR,GBP,CHF",
+    "https://api.frankfurter.dev/v1/latest?from=USD&to=HUF,EUR,GBP,CHF",
     3200
   );
   if (!res.ok) throw new Error(`FX HTTP ${res.status}`);
@@ -77,47 +77,59 @@ export function createMarketHandler({ fetchImpl = fetch } = {}) {
       return res.status(400).json({ ok: false, error: "Unsupported base currency" });
     }
 
-    let fxRates = { ...FALLBACK_FX };
-    let fxSource = "fallback";
-    try {
-      fxRates = await fetchLiveFx(fetchImpl);
-      fxSource = "live";
-    } catch {
-      fxSource = "fallback";
-    }
-
-    const baseSnap = TICKER_CATALOG[rawTicker]
+    const isCatalog = Object.hasOwn(TICKER_CATALOG, rawTicker);
+    const baseSnap = isCatalog
       ? { ...TICKER_CATALOG[rawTicker] }
       : createCustomTicker(rawTicker);
 
-    let quoteSource = "fallback";
-    try {
-      const [stockData, sectorData] = await Promise.all([
-        fetchChartSeries(fetchImpl, rawTicker),
-        fetchChartSeries(fetchImpl, baseSnap.sectorEtf || "SPY").catch(() => null),
-      ]);
-      baseSnap.price = Number(stockData.last.toFixed(2));
-      baseSnap.ath = Number(Math.max(baseSnap.ath, stockData.high52, baseSnap.price).toFixed(2));
-      baseSnap.stockRet1m = Number(stockData.ret1m.toFixed(2));
-      baseSnap.stockRet3m = Number(stockData.ret3m.toFixed(2));
-      if (sectorData) {
-        baseSnap.sectorRet1m = Number(sectorData.ret1m.toFixed(2));
-        baseSnap.sectorRet3m = Number(sectorData.ret3m.toFixed(2));
-      }
-      if (!TICKER_CATALOG[rawTicker]) {
-        baseSnap.analystTarget = Number((baseSnap.price * 1.15).toFixed(2));
-      }
-      quoteSource = "live";
-    } catch {
-      quoteSource = "fallback";
+    // Run FX, stock chart, and sector ETF chart concurrently within a single timeout window
+    const [fxRes, stockRes, sectorRes] = await Promise.allSettled([
+      fetchLiveFx(fetchImpl),
+      fetchChartSeries(fetchImpl, rawTicker),
+      fetchChartSeries(fetchImpl, baseSnap.sectorEtf || "SPY"),
+    ]);
+
+    let fxRates = { ...FALLBACK_FX };
+    let fxSource = "fallback";
+    if (fxRes.status === "fulfilled") {
+      fxRates = fxRes.value;
+      fxSource = "live";
     }
 
-    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+    let quoteSource = "fallback";
+    let sectorSource = "fallback";
+    if (stockRes.status === "fulfilled") {
+      const stockData = stockRes.value;
+      baseSnap.price = Number(stockData.last.toFixed(2));
+      baseSnap.ath = isCatalog
+        ? Number(Math.max(baseSnap.ath, stockData.high52, baseSnap.price).toFixed(2))
+        : Number(Math.max(stockData.high52, baseSnap.price).toFixed(2));
+      baseSnap.stockRet1m = Number(stockData.ret1m.toFixed(2));
+      baseSnap.stockRet3m = Number(stockData.ret3m.toFixed(2));
+      if (!isCatalog) {
+        baseSnap.analystTarget = Number((baseSnap.price * 1.18).toFixed(2));
+      }
+      quoteSource = "live";
+    }
+    if (sectorRes.status === "fulfilled") {
+      const sectorData = sectorRes.value;
+      baseSnap.sectorRet1m = Number(sectorData.ret1m.toFixed(2));
+      baseSnap.sectorRet3m = Number(sectorData.ret3m.toFixed(2));
+      sectorSource = "live";
+    }
+
+    const fullyLive = fxSource === "live" && quoteSource === "live";
+    res.setHeader(
+      "Cache-Control",
+      fullyLive ? "public, s-maxage=300, stale-while-revalidate=600" : "no-store"
+    );
     return res.status(200).json({
       ok: true,
       base: rawBase,
+      isCustom: !isCatalog,
       fxSource,
       quoteSource,
+      sectorSource,
       fxRates,
       ticker: baseSnap,
       updatedAt: new Date().toISOString(),

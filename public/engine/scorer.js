@@ -1,6 +1,7 @@
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v)));
 
 export function scoreSetup(ticker, position) {
+  const isShort = position?.side === "SHORT";
   const price = Math.max(0.01, Number(ticker.price || 100));
   const ath = Math.max(price, Number(ticker.ath || price));
   const analystTarget = Math.max(0.01, Number(ticker.analystTarget || price));
@@ -13,24 +14,34 @@ export function scoreSetup(ticker, position) {
   const newsSentiment = Number(ticker.newsSentiment ?? 60);
   const daysToEarnings = Number(ticker.daysToEarnings ?? 30);
 
-  // 1. Analyst Consensus & Upside (20%)
+  // 1. Analyst Consensus & Upside/Downside (20%)
   const analystUpsidePct = ((analystTarget - price) / price) * 100;
-  const upsideComponent = clamp(50 + analystUpsidePct * 2.0);
-  const analystScore = clamp(upsideComponent * 0.6 + clamp(analystBuyPct) * 0.4);
+  const directionalTargetEdge = isShort ? -analystUpsidePct : analystUpsidePct;
+  const directionalConsensus = isShort ? 100 - clamp(analystBuyPct) : clamp(analystBuyPct);
+  const upsideComponent = clamp(50 + directionalTargetEdge * 2.0);
+  const analystScore = clamp(upsideComponent * 0.6 + directionalConsensus * 0.4);
 
-  // 2. Distance from All-Time High (15%) — constructive pullback (-5% to -18%) scores highest; extreme -45% signals structural breakdown
+  // 2. Distance from All-Time High (15%)
   const distFromAthPct = ((price - ath) / ath) * 100; // <= 0
   let athScore;
-  if (distFromAthPct >= -2) athScore = 68;
-  else if (distFromAthPct >= -18) athScore = 88;
-  else if (distFromAthPct >= -30) athScore = 70;
-  else athScore = 44;
+  if (isShort) {
+    // Shorts favor extended near-ATH fade or early breakdown (-2% to -20%), less favorable after -45% washout
+    if (distFromAthPct >= -5) athScore = 82;
+    else if (distFromAthPct >= -22) athScore = 76;
+    else if (distFromAthPct >= -35) athScore = 58;
+    else athScore = 40;
+  } else {
+    if (distFromAthPct >= -2) athScore = 68;
+    else if (distFromAthPct >= -18) athScore = 88;
+    else if (distFromAthPct >= -30) athScore = 70;
+    else athScore = 44;
+  }
 
   // 3. Sector Relative Strength vs. Sector ETF (20%)
   const relativeStrength1m = stockRet1m - sectorRet1m;
   const relativeStrength3m = stockRet3m - sectorRet3m;
   const blendedRs = relativeStrength1m * 0.6 + relativeStrength3m * 0.4;
-  const sectorScore = clamp(55 + blendedRs * 3.2);
+  const sectorScore = clamp(55 + (isShort ? -blendedRs : blendedRs) * 3.2);
   let sectorStatus = "IN LINE";
   if (relativeStrength1m > 2.0) sectorStatus = "LEADING SECTOR";
   else if (relativeStrength1m < -2.0) sectorStatus = "LAGGING SECTOR";
@@ -57,25 +68,27 @@ export function scoreSetup(ticker, position) {
   if (position?.valid && rr < 1.0) {
     warnings.push(`Poor Risk/Reward: ${rr.toFixed(2)}R is below the 1.0R minimum threshold.`);
   }
-  if (analystUpsidePct < 0) {
+  if (!isShort && analystUpsidePct < 0) {
     warnings.push(`Above Street Mean Target: Spot trades ${Math.abs(analystUpsidePct).toFixed(1)}% above consensus target ($${analystTarget.toFixed(2)}).`);
+  } else if (isShort && analystUpsidePct > 15) {
+    warnings.push(`Fighting Street Consensus: Spot trades ${analystUpsidePct.toFixed(1)}% below consensus target ($${analystTarget.toFixed(2)}) on a SHORT.`);
   }
   riskScore = clamp(riskScore);
 
   // 5. News & Earnings Catalyst Sentiment (20%)
-  const sentimentScore = clamp(newsSentiment);
+  const sentimentScore = isShort ? clamp(100 - newsSentiment) : clamp(newsSentiment);
 
   const pillars = [
     {
       key: "analyst",
-      label: "Analyst Target & Consensus",
+      label: isShort ? "Analyst Downside & Consensus" : "Analyst Target & Consensus",
       weight: 20,
       score: analystScore,
       summary: `${analystUpsidePct >= 0 ? "+" : ""}${analystUpsidePct.toFixed(1)}% to $${analystTarget.toFixed(0)} target (${analystBuyPct}% Buy)`,
     },
     {
       key: "ath",
-      label: "ATH Pullback Structure",
+      label: isShort ? "ATH Extension / Breakdown" : "ATH Pullback Structure",
       weight: 15,
       score: athScore,
       summary: `${distFromAthPct.toFixed(1)}% from $${ath.toFixed(2)} ATH`,
@@ -96,10 +109,10 @@ export function scoreSetup(ticker, position) {
     },
     {
       key: "sentiment",
-      label: "News & Catalyst Sentiment",
+      label: isShort ? "Bearish Catalyst & Flow" : "News & Catalyst Sentiment",
       weight: 20,
       score: sentimentScore,
-      summary: `${sentimentScore}/100 institutional flow & headline tone`,
+      summary: `${sentimentScore}/100 ${isShort ? "short-aligned" : "institutional"} flow & headline tone`,
     },
   ];
 
@@ -113,9 +126,9 @@ export function scoreSetup(ticker, position) {
   if (!position?.valid || rr < 1.0 || totalScore < 45) {
     rating = "PASS / POOR R:R";
   } else if (totalScore >= 75 && warnings.length === 0) {
-    rating = "STRONG BUY SETUP";
+    rating = isShort ? "STRONG SHORT SETUP" : "STRONG BUY SETUP";
   } else if (totalScore >= 60) {
-    rating = "CONSTRUCTIVE";
+    rating = isShort ? "CONSTRUCTIVE SHORT" : "CONSTRUCTIVE";
   } else {
     rating = "NEUTRAL / SELECTIVE";
   }

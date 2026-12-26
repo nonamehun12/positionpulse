@@ -93,35 +93,35 @@
         <div class="input-grid">
           <div class="field">
             <label for="accountEquity">Account Equity (<span id="eqCurrLabel">HUF</span>)</label>
-            <input id="accountEquity" type="number" min="100" step="10000" value="8000000" required />
+            <input id="accountEquity" type="number" min="1" step="any" value="8000000" required />
           </div>
           <div class="field">
             <label for="riskPct">Risk per Trade (%)</label>
-            <input id="riskPct" type="number" min="0.1" max="25" step="0.25" value="1.0" required />
+            <input id="riskPct" type="number" min="0.1" max="25" step="any" value="1.0" required />
           </div>
           <div class="field">
             <label for="entryUsd">Entry Price (USD)</label>
-            <input id="entryUsd" type="number" min="0.01" step="0.1" value="150.40" required />
+            <input id="entryUsd" type="number" min="0.01" step="any" value="150.40" required />
           </div>
           <div class="field">
             <label for="stopUsd">Stop-Loss (USD)</label>
-            <input id="stopUsd" type="number" min="0.01" step="0.1" value="139.00" required />
+            <input id="stopUsd" type="number" min="0.01" step="any" value="139.00" required />
           </div>
           <div class="field">
             <label for="targetUsd">Take-Profit (USD)</label>
-            <input id="targetUsd" type="number" min="0.01" step="0.1" value="182.00" required />
+            <input id="targetUsd" type="number" min="0.01" step="any" value="182.00" required />
           </div>
           <div class="field">
             <label for="fxRateInput">USD / <span id="fxCurrLabel">HUF</span> Rate</label>
-            <input id="fxRateInput" type="number" min="0.01" step="0.1" value="342.50" required />
+            <input id="fxRateInput" type="number" min="0.0001" step="any" value="342.50" required />
           </div>
           <div class="field">
             <label for="commissionUsd">IBKR Round-Trip Fee ($)</label>
-            <input id="commissionUsd" type="number" min="0" step="0.5" value="2.00" required />
+            <input id="commissionUsd" type="number" min="0" step="any" value="2.00" required />
           </div>
           <div class="field">
             <label for="fxSpreadBps">FX Spread (bps, 20 = 0.2%)</label>
-            <input id="fxSpreadBps" type="number" min="0" max="300" step="5" value="20" required />
+            <input id="fxSpreadBps" type="number" min="0" max="300" step="any" value="20" required />
           </div>
           <div class="field">
             <label for="winRatePct">Est. Win Rate (% for Kelly)</label>
@@ -152,9 +152,9 @@
       <section class="panel main-panel">
         <div class="tabs-bar">
           <div class="tablist" role="tablist" aria-label="Trading Workspace Views">
-            <button type="button" role="tab" id="tab-btn-screener" aria-selected="true" class="tab-btn" data-panel="panel-screener">0–100 Setup &amp; Sector Alpha</button>
-            <button type="button" role="tab" id="tab-btn-journal" aria-selected="false" class="tab-btn" data-panel="panel-journal">FX Trade Journal</button>
-            <button type="button" role="tab" id="tab-btn-watchlist" aria-selected="false" class="tab-btn" data-panel="panel-watchlist">12-Ticker Watchlist</button>
+            <button type="button" role="tab" id="tab-btn-screener" aria-selected="true" aria-controls="panel-screener" tabindex="0" class="tab-btn" data-panel="panel-screener">0–100 Setup &amp; Sector Alpha</button>
+            <button type="button" role="tab" id="tab-btn-journal" aria-selected="false" aria-controls="panel-journal" tabindex="-1" class="tab-btn" data-panel="panel-journal">FX Trade Journal</button>
+            <button type="button" role="tab" id="tab-btn-watchlist" aria-selected="false" aria-controls="panel-watchlist" tabindex="-1" class="tab-btn" data-panel="panel-watchlist">12-Ticker Watchlist</button>
           </div>
           <span id="quoteSourceBadge" class="meta-tag">Catalog + Live FX</span>
         </div>
@@ -215,8 +215,10 @@
                 <p class="subcard-sub">Exposes how USD/Home FX moves and fees impact your real equity curve</p>
               </div>
               <div class="chart-actions">
-                <label class="btn btn-secondary btn-sm" for="journalCsvImport">Import CSV</label>
-                <input id="journalCsvImport" type="file" accept=".csv" hidden />
+                <label class="btn btn-secondary btn-sm file-btn" for="journalCsvImport">
+                  Import CSV
+                  <input id="journalCsvImport" type="file" accept=".csv" class="visually-hidden" />
+                </label>
                 <button id="journalCsvExport" type="button" class="btn btn-secondary btn-sm">Export CSV</button>
               </div>
             </div>
@@ -229,10 +231,10 @@
               <input id="trSymbol" type="text" placeholder="Ticker (NVDA)" maxlength="10" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,9}" required aria-label="Ticker" />
               <select id="trSide" aria-label="Side"><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
               <input id="trShares" type="number" min="1" step="1" placeholder="Shares" required aria-label="Shares" />
-              <input id="trEntryUsd" type="number" min="0.01" step="0.01" placeholder="Entry $" required aria-label="Entry USD" />
-              <input id="trExitUsd" type="number" min="0.01" step="0.01" placeholder="Exit $" required aria-label="Exit USD" />
-              <input id="trEntryFx" type="number" min="0.01" step="0.01" placeholder="Entry FX" required aria-label="Entry FX" />
-              <input id="trExitFx" type="number" min="0.01" step="0.01" placeholder="Exit FX" required aria-label="Exit FX" />
+              <input id="trEntryUsd" type="number" min="0.01" step="any" placeholder="Entry $" required aria-label="Entry USD" />
+              <input id="trExitUsd" type="number" min="0.01" step="any" placeholder="Exit $" required aria-label="Exit USD" />
+              <input id="trEntryFx" type="number" min="0.0001" step="any" placeholder="Entry FX" required aria-label="Entry FX" />
+              <input id="trExitFx" type="number" min="0.0001" step="any" placeholder="Exit FX" required aria-label="Exit FX" />
               <input id="trNotes" type="text" maxlength="120" placeholder="Setup thesis / notes" aria-label="Trade notes" />
               <button type="submit" class="btn btn-primary btn-sm">Add Trade</button>
             </div>

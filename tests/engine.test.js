@@ -219,3 +219,48 @@ test("tradesToCsv and parseTradesCsv round-trip safely and neutralize CSV formul
   assert.equal(parsed[0].symbol, "MSFT");
   assert.equal(parsed[0].shares, 10);
 });
+
+test("Review #1: summarizeJournal converts trade FX cleanly when switching homeCurrency from HUF to EUR or USD", () => {
+  const eurSummary = summarizeJournal(SAMPLE_TRADES, "EUR", FALLBACK_FX);
+  assert.ok(
+    Math.abs(eurSummary.totalNetPnlHome) < 5000,
+    `Expected realistic EUR net P&L (< €5,000), got ${eurSummary.totalNetPnlHome}`
+  );
+  const usdSummary = summarizeJournal(SAMPLE_TRADES, "USD", FALLBACK_FX);
+  assert.equal(Number(usdSummary.totalFxPnlHome.toFixed(2)), 0, "USD home account should have 0 FX translation P&L");
+  assert.ok(Math.abs(usdSummary.totalNetPnlHome) < 6000);
+});
+
+test("Review #4: scoreSetup inverts directional pillars and labels for SHORT setups", () => {
+  const shortAmdPos = calculatePosition({
+    side: "SHORT", homeCurrency: "USD", fxRate: 1, accountEquityHome: 25_000,
+    riskPct: 1, entryUsd: 138.2, stopUsd: 148.0, targetUsd: 108.0, winRatePct: 54,
+    commissionUsd: 2, fxSpreadBps: 0, beta: 1.85, atrPct: 3.6, daysToEarnings: 35,
+  });
+  const shortAmdScore = scoreSetup(TICKER_CATALOG.AMD, shortAmdPos);
+  assert.ok(shortAmdScore.rating !== "STRONG BUY SETUP", `SHORT setup must not say STRONG BUY SETUP, got ${shortAmdScore.rating}`);
+
+  const shortNvdaPos = calculatePosition({
+    side: "SHORT", homeCurrency: "USD", fxRate: 1, accountEquityHome: 25_000,
+    riskPct: 1, entryUsd: 150.4, stopUsd: 160.0, targetUsd: 121.6, winRatePct: 54,
+    commissionUsd: 2, fxSpreadBps: 0, beta: 1.72, atrPct: 3.4, daysToEarnings: 58,
+  });
+  const shortNvdaScore = scoreSetup(TICKER_CATALOG.NVDA, shortNvdaPos);
+  assert.ok(
+    shortAmdScore.totalScore > shortNvdaScore.totalScore,
+    `Lagging stock (AMD ${shortAmdScore.totalScore}) should score higher as a SHORT than leading stock (NVDA ${shortNvdaScore.totalScore})`
+  );
+});
+
+test("Review #8: parseTradesCsv rejects Infinity values and normalizes lowercase short side", () => {
+  const csv = [
+    "date,symbol,side,shares,entryUsd,exitUsd,entryFx,exitFx,commissionUsd,fxSpreadBps,notes,currency",
+    "2026-12-26,NVDA,LONG,Infinity,150,160,342,340,2,20,bad inf,HUF",
+    "2026-12-26,TSLA, short ,15,420,390,0.92,0.91,2,20,clean short,EUR",
+  ].join("\n");
+  const parsed = parseTradesCsv(csv);
+  assert.equal(parsed.length, 1, "Infinity row must be rejected");
+  assert.equal(parsed[0].symbol, "TSLA");
+  assert.equal(parsed[0].side, "SHORT");
+  assert.equal(parsed[0].currency, "EUR");
+});

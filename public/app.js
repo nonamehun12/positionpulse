@@ -12,10 +12,35 @@ const state = {
   fxRates: { ...FALLBACK_FX },
   fxSource: "fallback",
   quoteSource: "fallback",
+  sectorSource: "fallback",
+  isCustom: false,
   ticker: { ...TICKER_CATALOG.NVDA },
   side: "LONG",
   trades: loadTrades(),
 };
+
+function parseNonNeg(raw, fallback) {
+  if (raw === "" || raw === null || raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+function themeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const g = (name, fb) => cs.getPropertyValue(name).trim() || fb;
+  return {
+    rail: g("--svg-rail", "#1e293b"),
+    grid: g("--svg-grid", "#22324d"),
+    axis: g("--svg-axis", "#94a3b8"),
+    zero: g("--svg-zero", "#64748b"),
+    dotStroke: g("--svg-dot-stroke", "#0b1220"),
+    purple: g("--svg-purple", "#a78bfa"),
+    accent: g("--accent", "#38bdf8"),
+    green: g("--green", "#10b981"),
+    amber: g("--amber", "#f59e0b"),
+    red: g("--red", "#fb7185"),
+  };
+}
 
 function loadTrades() {
   try {
@@ -115,11 +140,13 @@ async function fetchMarketData(symbol, base) {
     state.fxRates = data.fxRates;
     state.fxSource = data.fxSource;
     state.quoteSource = data.quoteSource;
+    state.sectorSource = data.sectorSource || "fallback";
+    state.isCustom = Boolean(data.isCustom);
     state.ticker = data.ticker;
   } catch {
     // Direct ECB Frankfurter browser fallback (works in local static preview too)
     try {
-      const fxRes = await fetch("https://api.frankfurter.app/latest?from=USD&to=HUF,EUR,GBP,CHF");
+      const fxRes = await fetch("https://api.frankfurter.dev/v1/latest?from=USD&to=HUF,EUR,GBP,CHF");
       if (fxRes.ok) {
         const fxJson = await fxRes.json();
         state.fxRates = { USD: 1.0, ...FALLBACK_FX, ...(fxJson.rates || {}) };
@@ -129,12 +156,22 @@ async function fetchMarketData(symbol, base) {
       state.fxSource = "fallback";
     }
     state.quoteSource = "fallback";
-    state.ticker = TICKER_CATALOG[symbol] ? { ...TICKER_CATALOG[symbol] } : createCustomTicker(symbol);
+    state.sectorSource = "fallback";
+    state.isCustom = !Object.hasOwn(TICKER_CATALOG, symbol);
+    state.ticker = Object.hasOwn(TICKER_CATALOG, symbol) ? { ...TICKER_CATALOG[symbol] } : createCustomTicker(symbol);
   }
 
   fxBadge.textContent = state.fxSource === "live" ? "FX: Live ECB" : "FX: Cached Ref";
   fxBadge.className = state.fxSource === "live" ? "status-pill live" : "status-pill";
-  qBadge.textContent = state.quoteSource === "live" ? "Live Quote + Live FX" : "FY26 Verified Snapshot";
+  if (state.quoteSource === "live" && state.sectorSource === "live") {
+    qBadge.textContent = "Live Quote + Live Sector";
+  } else if (state.quoteSource === "live") {
+    qBadge.textContent = "Live Quote + Ref Sector";
+  } else if (state.isCustom) {
+    qBadge.textContent = "Custom Placeholder (Offline)";
+  } else {
+    qBadge.textContent = "FY26 Verified Snapshot";
+  }
 
   const rate = state.fxRates[state.homeCurrency] || 1;
   document.getElementById("fxRateInput").value = state.homeCurrency === "HUF" ? rate.toFixed(2) : rate.toFixed(4);
@@ -152,8 +189,12 @@ function renderAll() {
   document.getElementById("fxCurrLabel").textContent = state.homeCurrency;
   document.getElementById("jChartCurr").textContent = state.homeCurrency;
 
-  // Error banner
+  // Error banner + aria-invalid sync
   const errEl = document.getElementById("sizerError");
+  const invalidFlag = pos.valid ? "false" : "true";
+  for (const id of ["entryUsd", "stopUsd", "targetUsd"]) {
+    document.getElementById(id).setAttribute("aria-invalid", invalidFlag);
+  }
   if (!pos.valid) {
     errEl.textContent = pos.error;
     errEl.hidden = false;
@@ -215,13 +256,14 @@ function renderAll() {
 function renderLadderSvg(inputs, pos, ticker) {
   const svg = document.getElementById("ladderSvg");
   clearNode(svg);
+  const c = themeColors();
   const W = 460, H = 155, padL = 22, padR = 22, barY = 76;
   const pts = [
-    { label: "Stop", val: inputs.stopUsd, color: "#fb7185", dy: -26 },
-    { label: "Entry", val: inputs.entryUsd, color: "#38bdf8", dy: 28 },
-    { label: "Breakeven", val: pos.trueBreakevenUsd, color: "#f59e0b", dy: -46 },
-    { label: "Street", val: ticker.analystTarget, color: "#a78bfa", dy: 46 },
-    { label: "Target", val: inputs.targetUsd, color: "#10b981", dy: -26 },
+    { label: "Stop", val: inputs.stopUsd, color: c.red, dy: -26 },
+    { label: "Entry", val: inputs.entryUsd, color: c.accent, dy: 28 },
+    { label: "Breakeven", val: pos.trueBreakevenUsd, color: c.amber, dy: -46 },
+    { label: "Street", val: ticker.analystTarget, color: c.purple, dy: 46 },
+    { label: "Target", val: inputs.targetUsd, color: c.green, dy: -26 },
   ].filter((p) => Number.isFinite(p.val) && p.val > 0);
 
   const lo = Math.min(...pts.map((p) => p.val)) * 0.96;
@@ -230,19 +272,19 @@ function renderLadderSvg(inputs, pos, ticker) {
   const xOf = (v) => padL + ((v - lo) / span) * (W - padL - padR);
 
   // Base rail
-  svg.appendChild(svgEl("rect", { x: padL, y: barY - 4, width: W - padL - padR, height: 8, rx: 4, fill: "#1e293b" }));
+  svg.appendChild(svgEl("rect", { x: padL, y: barY - 4, width: W - padL - padR, height: 8, rx: 4, fill: c.rail }));
 
   // Risk zone (Stop to Entry) & Reward zone (Entry to Target)
   if (pos.valid) {
     const xE = xOf(inputs.entryUsd), xS = xOf(inputs.stopUsd), xT = xOf(inputs.targetUsd);
-    svg.appendChild(svgEl("rect", { x: Math.min(xE, xS), y: barY - 4, width: Math.abs(xE - xS), height: 8, rx: 3, fill: "#fb7185", opacity: "0.8" }));
-    svg.appendChild(svgEl("rect", { x: Math.min(xE, xT), y: barY - 4, width: Math.abs(xT - xE), height: 8, rx: 3, fill: "#10b981", opacity: "0.8" }));
+    svg.appendChild(svgEl("rect", { x: Math.min(xE, xS), y: barY - 4, width: Math.abs(xE - xS), height: 8, rx: 3, fill: c.red, opacity: "0.8" }));
+    svg.appendChild(svgEl("rect", { x: Math.min(xE, xT), y: barY - 4, width: Math.abs(xT - xE), height: 8, rx: 3, fill: c.green, opacity: "0.8" }));
   }
 
   for (const p of pts) {
     const x = xOf(p.val);
     svg.appendChild(svgEl("line", { x1: x, y1: barY, x2: x, y2: barY + p.dy * 0.72, stroke: p.color, "stroke-width": 1.5, "stroke-dasharray": "2,2" }));
-    svg.appendChild(svgEl("circle", { cx: x, cy: barY, r: 5.5, fill: p.color, stroke: "#0b1220", "stroke-width": 1.5 }));
+    svg.appendChild(svgEl("circle", { cx: x, cy: barY, r: 5.5, fill: p.color, stroke: c.dotStroke, "stroke-width": 1.5 }));
     const clampedX = Math.max(46, Math.min(W - 46, x));
     svg.appendChild(svgEl("text", { x: clampedX, y: barY + p.dy, "text-anchor": "middle", fill: p.color, "font-size": 10.5, "font-weight": 700 }, `${p.label} $${p.val.toFixed(1)}`));
   }
@@ -251,6 +293,7 @@ function renderLadderSvg(inputs, pos, ticker) {
 function renderSectorSvg(ticker) {
   const svg = document.getElementById("sectorSvg");
   clearNode(svg);
+  const c = themeColors();
   const W = 460, H = 155, padL = 50, padR = 20, padT = 22, padB = 26;
   const plotH = H - padT - padB;
   const groups = [
@@ -266,16 +309,16 @@ function renderSectorSvg(ticker) {
 
   for (const v of ax.values) {
     const y = yOf(v);
-    svg.appendChild(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#22324d", "stroke-dasharray": "3,3" }));
-    svg.appendChild(svgEl("text", { x: padL - 7, y: y + 3.5, "text-anchor": "end", fill: "#94a3b8", "font-size": 10 }, `${v > 0 ? "+" : ""}${v}%`));
+    svg.appendChild(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: c.grid, "stroke-dasharray": "3,3" }));
+    svg.appendChild(svgEl("text", { x: padL - 7, y: y + 3.5, "text-anchor": "end", fill: c.axis, "font-size": 10 }, `${v > 0 ? "+" : ""}${v}%`));
   }
-  svg.appendChild(svgEl("line", { x1: padL, y1: zeroY, x2: W - padR, y2: zeroY, stroke: "#64748b", "stroke-width": 1.2 }));
+  svg.appendChild(svgEl("line", { x1: padL, y1: zeroY, x2: W - padR, y2: zeroY, stroke: c.zero, "stroke-width": 1.2 }));
 
   // Compact legend
-  svg.appendChild(svgEl("rect", { x: W - 185, y: 4, width: 9, height: 9, rx: 2, fill: "#10b981" }));
-  svg.appendChild(svgEl("text", { x: W - 172, y: 12, fill: "#94a3b8", "font-size": 10, "font-weight": 600 }, ticker.symbol));
-  svg.appendChild(svgEl("rect", { x: W - 108, y: 4, width: 9, height: 9, rx: 2, fill: "#38bdf8" }));
-  svg.appendChild(svgEl("text", { x: W - 95, y: 12, fill: "#94a3b8", "font-size": 10, "font-weight": 600 }, `${ticker.sectorEtf} Sector`));
+  svg.appendChild(svgEl("rect", { x: W - 185, y: 4, width: 9, height: 9, rx: 2, fill: c.green }));
+  svg.appendChild(svgEl("text", { x: W - 172, y: 12, fill: c.axis, "font-size": 10, "font-weight": 600 }, ticker.symbol));
+  svg.appendChild(svgEl("rect", { x: W - 108, y: 4, width: 9, height: 9, rx: 2, fill: c.accent }));
+  svg.appendChild(svgEl("text", { x: W - 95, y: 12, fill: c.axis, "font-size": 10, "font-weight": 600 }, `${ticker.sectorEtf} Sector`));
 
   const slotW = (W - padL - padR) / 2;
   const barW = 40;
@@ -288,9 +331,9 @@ function renderSectorSvg(ticker) {
       const txtY = val >= 0 ? yTop - 4 : yTop + h + 11;
       svg.appendChild(svgEl("text", { x: x + barW / 2, y: txtY, "text-anchor": "middle", fill, "font-size": 10, "font-weight": 700 }, `${val >= 0 ? "+" : ""}${val.toFixed(1)}%`));
     };
-    drawBar(cx - barW - 5, g.stock, g.stock >= g.sector ? "#10b981" : "#fb7185");
-    drawBar(cx + 5, g.sector, "#38bdf8");
-    svg.appendChild(svgEl("text", { x: cx, y: H - 6, "text-anchor": "middle", fill: "#94a3b8", "font-size": 10.5, "font-weight": 600 }, g.label));
+    drawBar(cx - barW - 5, g.stock, g.stock >= g.sector ? c.green : c.red);
+    drawBar(cx + 5, g.sector, c.accent);
+    svg.appendChild(svgEl("text", { x: cx, y: H - 6, "text-anchor": "middle", fill: c.axis, "font-size": 10.5, "font-weight": 600 }, g.label));
   });
 }
 
@@ -314,9 +357,15 @@ function renderPillars(pillars) {
   }
 }
 
+function tdLabeled(label, className, text) {
+  const cell = el("td", className, text);
+  cell.dataset.label = label;
+  return cell;
+}
+
 function renderJournal() {
-  const summary = summarizeJournal(state.trades);
   const curr = state.homeCurrency;
+  const summary = summarizeJournal(state.trades, curr, state.fxRates);
 
   const setSigned = (id, val) => {
     const node = document.getElementById(id);
@@ -335,21 +384,22 @@ function renderJournal() {
 
   const tbody = document.getElementById("journalTbody");
   clearNode(tbody);
+  const fxDec = curr === "HUF" ? 1 : 3;
   for (const t of summary.evaluated) {
     const tr = document.createElement("tr");
     const th = el("th", "", `${t.symbol} · ${t.side} (${t.date})`);
     tr.appendChild(th);
-    tr.appendChild(el("td", "", `${t.shares}sh · $${t.entryUsd.toFixed(2)}→$${t.exitUsd.toFixed(2)}`));
-    tr.appendChild(el("td", "", `${t.entryFx.toFixed(1)}→${t.exitFx.toFixed(1)} (${t.fxChangePct >= 0 ? "+" : ""}${t.fxChangePct.toFixed(1)}%)`));
-    tr.appendChild(el("td", t.stockPnlHome >= 0 ? "pos" : "neg", `${t.stockPnlHome >= 0 ? "+" : ""}${formatMoney(t.stockPnlHome, curr)}`));
-    tr.appendChild(el("td", t.fxPnlHome >= 0 ? "pos" : "neg", `${t.fxPnlHome >= 0 ? "+" : ""}${formatMoney(t.fxPnlHome, curr)}`));
-    tr.appendChild(el("td", "neg", `-${formatMoney(t.feesHome, curr)}`));
-    tr.appendChild(el("td", t.totalNetPnlHome >= 0 ? "pos" : "neg", `${t.totalNetPnlHome >= 0 ? "+" : ""}${formatMoney(t.totalNetPnlHome, curr)}`));
-    const noteTd = el("td", "muted-cell", t.notes || "—");
+    tr.appendChild(tdLabeled("Qty & USD", "", `${t.shares}sh · $${t.entryUsd.toFixed(2)}→$${t.exitUsd.toFixed(2)}`));
+    tr.appendChild(tdLabeled("Entry→Exit FX", "", `${t.entryFx.toFixed(fxDec)}→${t.exitFx.toFixed(fxDec)} (${t.fxChangePct >= 0 ? "+" : ""}${t.fxChangePct.toFixed(1)}%)`));
+    tr.appendChild(tdLabeled("Stock Alpha", t.stockPnlHome >= 0 ? "pos" : "neg", `${t.stockPnlHome >= 0 ? "+" : ""}${formatMoney(t.stockPnlHome, curr)}`));
+    tr.appendChild(tdLabeled("FX P&L", t.fxPnlHome >= 0 ? "pos" : "neg", `${t.fxPnlHome >= 0 ? "+" : ""}${formatMoney(t.fxPnlHome, curr)}`));
+    tr.appendChild(tdLabeled("Fees", "neg", `-${formatMoney(t.feesHome, curr)}`));
+    tr.appendChild(tdLabeled("Net Home P&L", t.totalNetPnlHome >= 0 ? "pos" : "neg", `${t.totalNetPnlHome >= 0 ? "+" : ""}${formatMoney(t.totalNetPnlHome, curr)}`));
+    const noteTd = tdLabeled("Notes", "muted-cell", t.notes || "—");
     noteTd.title = t.notes || "";
     tr.appendChild(noteTd);
 
-    const actTd = document.createElement("td");
+    const actTd = tdLabeled("Action", "");
     const rmBtn = el("button", "btn-danger-ghost", "Delete");
     rmBtn.type = "button";
     rmBtn.addEventListener("click", () => {
@@ -367,10 +417,11 @@ function renderJournal() {
 function renderEquitySvg(curve, curr) {
   const svg = document.getElementById("equitySvg");
   clearNode(svg);
+  const c = themeColors();
   const W = 820, H = 220, padL = 78, padR = 24, padT = 22, padB = 30;
   const plotW = W - padL - padR, plotH = H - padT - padB;
 
-  const vals = curve.flatMap((c) => [c.cumStockHome, c.cumNetHome, 0]);
+  const vals = curve.flatMap((pt) => [pt.cumStockHome, pt.cumNetHome, 0]);
   const ax = niceAxis(Math.min(...vals), Math.max(...vals), 4);
   const range = Math.max(1, ax.max - ax.min);
   const denom = Math.max(1, curve.length - 1);
@@ -379,27 +430,27 @@ function renderEquitySvg(curve, curr) {
 
   for (const v of ax.values) {
     const y = yOf(v);
-    svg.appendChild(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#22324d", "stroke-dasharray": "3,4" }));
-    svg.appendChild(svgEl("text", { x: padL - 9, y: y + 4, "text-anchor": "end", fill: "#94a3b8", "font-size": 10.5 }, formatCompact(v, curr)));
+    svg.appendChild(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: c.grid, "stroke-dasharray": "3,4" }));
+    svg.appendChild(svgEl("text", { x: padL - 9, y: y + 4, "text-anchor": "end", fill: c.axis, "font-size": 10.5 }, formatCompact(v, curr)));
   }
 
   const zeroY = yOf(0);
-  svg.appendChild(svgEl("line", { x1: padL, y1: zeroY, x2: W - padR, y2: zeroY, stroke: "#64748b", "stroke-width": 1.1 }));
+  svg.appendChild(svgEl("line", { x1: padL, y1: zeroY, x2: W - padR, y2: zeroY, stroke: c.zero, "stroke-width": 1.1 }));
 
-  const pathFor = (key) => curve.map((c, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(c[key]).toFixed(1)}`).join(" ");
-  svg.appendChild(svgEl("path", { d: pathFor("cumStockHome"), fill: "none", stroke: "#38bdf8", "stroke-width": 2.1, "stroke-dasharray": "5,4" }));
-  svg.appendChild(svgEl("path", { d: pathFor("cumNetHome"), fill: "none", stroke: "#10b981", "stroke-width": 2.8 }));
+  const pathFor = (key) => curve.map((pt, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(pt[key]).toFixed(1)}`).join(" ");
+  svg.appendChild(svgEl("path", { d: pathFor("cumStockHome"), fill: "none", stroke: c.accent, "stroke-width": 2.1, "stroke-dasharray": "5,4" }));
+  svg.appendChild(svgEl("path", { d: pathFor("cumNetHome"), fill: "none", stroke: c.green, "stroke-width": 2.8 }));
 
   // Legend
-  svg.appendChild(svgEl("line", { x1: W - 290, y1: 11, x2: W - 270, y2: 11, stroke: "#38bdf8", "stroke-width": 2, "stroke-dasharray": "4,3" }));
-  svg.appendChild(svgEl("text", { x: W - 264, y: 14, fill: "#94a3b8", "font-size": 10.5, "font-weight": 600 }, "Stock Alpha Only"));
-  svg.appendChild(svgEl("line", { x1: W - 154, y1: 11, x2: W - 134, y2: 11, stroke: "#10b981", "stroke-width": 2.8 }));
-  svg.appendChild(svgEl("text", { x: W - 128, y: 14, fill: "#94a3b8", "font-size": 10.5, "font-weight": 600 }, "FX-Adjusted Net"));
+  svg.appendChild(svgEl("line", { x1: W - 290, y1: 11, x2: W - 270, y2: 11, stroke: c.accent, "stroke-width": 2, "stroke-dasharray": "4,3" }));
+  svg.appendChild(svgEl("text", { x: W - 264, y: 14, fill: c.axis, "font-size": 10.5, "font-weight": 600 }, "Stock Alpha Only"));
+  svg.appendChild(svgEl("line", { x1: W - 154, y1: 11, x2: W - 134, y2: 11, stroke: c.green, "stroke-width": 2.8 }));
+  svg.appendChild(svgEl("text", { x: W - 128, y: 14, fill: c.axis, "font-size": 10.5, "font-weight": 600 }, "FX-Adjusted Net"));
 
-  curve.forEach((c, i) => {
+  curve.forEach((pt, i) => {
     const x = xOf(i);
-    svg.appendChild(svgEl("circle", { cx: x, cy: yOf(c.cumNetHome), r: 3.6, fill: "#10b981" }));
-    svg.appendChild(svgEl("text", { x, y: H - 9, "text-anchor": "middle", fill: "#94a3b8", "font-size": 10 }, c.label));
+    svg.appendChild(svgEl("circle", { cx: x, cy: yOf(pt.cumNetHome), r: 3.6, fill: c.green }));
+    svg.appendChild(svgEl("text", { x, y: H - 9, "text-anchor": "middle", fill: c.axis, "font-size": 10 }, pt.label));
   });
 }
 
@@ -422,19 +473,19 @@ function renderWatchlist(baseInputs) {
 
     const tr = document.createElement("tr");
     tr.appendChild(el("th", "", `${t.symbol} · ${t.sector}`));
-    tr.appendChild(el("td", "", `$${t.price.toFixed(2)}`));
-    tr.appendChild(el("td", "", `${sc.distFromAthPct.toFixed(1)}%`));
-    tr.appendChild(el("td", sc.analystUpsidePct >= 0 ? "pos" : "neg", `$${t.analystTarget.toFixed(0)} (${sc.analystUpsidePct >= 0 ? "+" : ""}${sc.analystUpsidePct.toFixed(1)}%)`));
-    tr.appendChild(el("td", "", `${t.beta.toFixed(2)} / ${t.atrPct.toFixed(1)}%`));
-    tr.appendChild(el("td", sc.relativeStrength1m >= 0 ? "pos" : "neg", `${sc.relativeStrength1m >= 0 ? "+" : ""}${sc.relativeStrength1m.toFixed(1)}% vs ${t.sectorEtf}`));
-    tr.appendChild(el("td", "", `${t.daysToEarnings}d`));
+    tr.appendChild(tdLabeled("Spot", "", `$${t.price.toFixed(2)}`));
+    tr.appendChild(tdLabeled("From ATH", "", `${sc.distFromAthPct.toFixed(1)}%`));
+    tr.appendChild(tdLabeled("Street Target", sc.analystUpsidePct >= 0 ? "pos" : "neg", `$${t.analystTarget.toFixed(0)} (${sc.analystUpsidePct >= 0 ? "+" : ""}${sc.analystUpsidePct.toFixed(1)}%)`));
+    tr.appendChild(tdLabeled("Beta / ATR", "", `${t.beta.toFixed(2)} / ${t.atrPct.toFixed(1)}%`));
+    tr.appendChild(tdLabeled("1M vs. Sector", sc.relativeStrength1m >= 0 ? "pos" : "neg", `${sc.relativeStrength1m >= 0 ? "+" : ""}${sc.relativeStrength1m.toFixed(1)}% vs ${t.sectorEtf}`));
+    tr.appendChild(tdLabeled("Earnings", "", `${t.daysToEarnings}d`));
 
-    const scoreTd = document.createElement("td");
+    const scoreTd = tdLabeled("Score", "");
     const badge = el("span", sc.totalScore >= 75 ? "badge badge-good" : sc.totalScore >= 60 ? "badge badge-warn" : "badge badge-bad", `${sc.totalScore}`);
     scoreTd.appendChild(badge);
     tr.appendChild(scoreTd);
 
-    const btnTd = document.createElement("td");
+    const btnTd = tdLabeled("Load", "");
     const loadBtn = el("button", "btn btn-secondary btn-sm", "Load");
     loadBtn.type = "button";
     loadBtn.addEventListener("click", () => {
@@ -453,6 +504,7 @@ function selectTab(tabId) {
   for (const tab of tabs) {
     const isSel = tab.id === tabId;
     tab.setAttribute("aria-selected", isSel ? "true" : "false");
+    tab.setAttribute("tabindex", isSel ? "0" : "-1");
     const panel = document.getElementById(tab.dataset.panel);
     if (panel) panel.hidden = !isSel;
   }
@@ -483,6 +535,8 @@ function bindEvents() {
     const next = isDark ? "light" : "dark";
     meta.setAttribute("content", next);
     e.target.textContent = next === "dark" ? "Light Mode" : "Dark Mode";
+    // Re-render SVG charts using updated theme CSS variables
+    requestAnimationFrame(renderAll);
   });
 
   // Ticker search
@@ -504,6 +558,12 @@ function bindEvents() {
     eqInput.value = String(defaultEq[state.homeCurrency] || 25000);
     const rate = state.fxRates[state.homeCurrency] || 1;
     document.getElementById("fxRateInput").value = state.homeCurrency === "HUF" ? rate.toFixed(2) : rate.toFixed(4);
+    const spreadInput = document.getElementById("fxSpreadBps");
+    if (state.homeCurrency === "USD") {
+      spreadInput.value = "0";
+    } else if (Number(spreadInput.value) === 0) {
+      spreadInput.value = "20";
+    }
     renderAll();
   });
 
@@ -545,8 +605,9 @@ function bindEvents() {
     document.getElementById("trShares").value = String(pos.shares);
     document.getElementById("trEntryUsd").value = inp.entryUsd.toFixed(2);
     document.getElementById("trExitUsd").value = inp.targetUsd.toFixed(2);
-    document.getElementById("trEntryFx").value = inp.fxRate.toFixed(2);
-    document.getElementById("trExitFx").value = (inp.fxRate * 0.99).toFixed(2);
+    const fxDec = state.homeCurrency === "HUF" ? 2 : 4;
+    document.getElementById("trEntryFx").value = inp.fxRate.toFixed(fxDec);
+    document.getElementById("trExitFx").value = (state.homeCurrency === "USD" ? 1 : inp.fxRate * 0.99).toFixed(fxDec);
     document.getElementById("trNotes").value = `${pos.rrRatio.toFixed(1)}R planned setup`;
     selectTab("tab-btn-journal");
     showToast(`Pre-filled ${state.ticker.symbol} (${pos.shares} sh) in Trade Journal`);
@@ -566,13 +627,14 @@ function bindEvents() {
       date: document.getElementById("trDate").value || "2026-12-26",
       symbol: sym,
       side: document.getElementById("trSide").value === "SHORT" ? "SHORT" : "LONG",
+      currency: state.homeCurrency,
       shares: Number(document.getElementById("trShares").value),
       entryUsd: Number(document.getElementById("trEntryUsd").value),
       exitUsd: Number(document.getElementById("trExitUsd").value),
       entryFx: Number(document.getElementById("trEntryFx").value),
       exitFx: Number(document.getElementById("trExitFx").value),
-      commissionUsd: Number(document.getElementById("commissionUsd").value) || 2,
-      fxSpreadBps: Number(document.getElementById("fxSpreadBps").value) || 20,
+      commissionUsd: parseNonNeg(document.getElementById("commissionUsd").value, 0),
+      fxSpreadBps: parseNonNeg(document.getElementById("fxSpreadBps").value, 0),
       notes: document.getElementById("trNotes").value.trim().slice(0, 120),
     };
     state.trades.push(trade);
@@ -589,7 +651,7 @@ function bindEvents() {
     a.href = url;
     a.download = "positionpulse-fx-journal.csv";
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast(`Exported ${state.trades.length} trades to CSV`);
   });
 
@@ -600,10 +662,13 @@ function bindEvents() {
     reader.onload = () => {
       const imported = parseTradesCsv(reader.result);
       if (imported.length > 0) {
-        state.trades = imported;
+        const keyOf = (t) => `${t.date}|${t.symbol}|${t.side}|${t.shares}|${t.entryUsd}|${t.exitUsd}`;
+        const existingKeys = new Set(state.trades.map(keyOf));
+        const fresh = imported.filter((t) => !existingKeys.has(keyOf(t)));
+        state.trades = [...state.trades, ...fresh];
         saveTrades();
         renderJournal();
-        showToast(`Imported ${imported.length} trades from ${file.name}`);
+        showToast(`Appended ${fresh.length} new trade(s) from ${file.name} (${state.trades.length} total)`);
       } else {
         showToast("No valid trade rows found in CSV");
       }

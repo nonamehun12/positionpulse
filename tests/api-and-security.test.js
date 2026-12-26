@@ -114,3 +114,88 @@ test("DOM integrity & zero innerHTML XSS sink audit across public/app.js", () =>
   const missing = jsIds.filter((id) => !htmlIds.has(id));
   assert.deepEqual(missing, [], `Missing DOM IDs in public/index.html: ${missing.join(", ")}`);
 });
+
+test("Review #2 & #10: vercel.json allows api.frankfurter.dev, enforces style-src 'self', and bundles public/engine for api/market.js", () => {
+  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+  const globalRule = (cfg.headers || []).find((h) => h.source === "/(.*)");
+  const map = Object.fromEntries(globalRule.headers.map((h) => [h.key.toLowerCase(), h.value]));
+  const csp = map["content-security-policy"] || "";
+  assert.ok(csp.includes("connect-src 'self' https://api.frankfurter.dev"), `Expected api.frankfurter.dev in connect-src, got: ${csp}`);
+  assert.ok(csp.includes("style-src 'self'"), "CSP must enforce style-src 'self'");
+  assert.ok(cfg.functions?.["api/market.js"]?.includeFiles?.includes("public/engine"), "vercel.json must include public/engine for api/market.js");
+
+  const apiSrc = fs.readFileSync(path.join(ROOT, "api/market.js"), "utf8");
+  const appSrc = fs.readFileSync(path.join(ROOT, "public/app.js"), "utf8");
+  assert.ok(apiSrc.includes("https://api.frankfurter.dev/v1/latest"), "api/market.js should call api.frankfurter.dev directly");
+  assert.ok(appSrc.includes("https://api.frankfurter.dev/v1/latest"), "public/app.js fallback should call api.frankfurter.dev directly");
+});
+
+test("Review #3 & #5: /api/market runs upstream fetches concurrently, sets no-store on fallback, and preserves custom ticker live ATH", async () => {
+  // 1. Fallback must NOT be CDN-cached
+  const failingFetch = async () => { throw new Error("down"); };
+  const failRes = makeMockRes();
+  await createMarketHandler({ fetchImpl: failingFetch })(
+    { method: "GET", query: { ticker: "NVDA", base: "HUF" }, headers: { "sec-fetch-site": "same-origin" } },
+    failRes
+  );
+  assert.equal(failRes.headers["cache-control"], "no-store", "Fallback responses must send Cache-Control: no-store");
+
+  // 2. Concurrent live fetch for a low-priced custom ticker (< $112) with sector failure
+  const delayedLiveFetch = async (url) => {
+    await new Promise((r) => setTimeout(r, 120));
+    if (url.includes("frankfurter")) {
+      return { ok: true, json: async () => ({ rates: { HUF: 350, EUR: 0.91, GBP: 0.78, CHF: 0.87 } }) };
+    }
+    if (url.includes("/FOOBAR?")) {
+      return {
+        ok: true,
+        json: async () => ({
+          chart: {
+            result: [{
+              meta: { regularMarketPrice: 15.0, fiftyTwoWeekHigh: 18.0 },
+              indicators: { quote: [{ close: [12, 13, 14, 15] }] },
+            }],
+          },
+        }),
+      };
+    }
+    throw new Error("sector failed");
+  };
+  const t0 = Date.now();
+  const liveRes = makeMockRes();
+  await createMarketHandler({ fetchImpl: delayedLiveFetch })(
+    { method: "GET", query: { ticker: "FOOBAR", base: "HUF" }, headers: { "sec-fetch-site": "same-origin" } },
+    liveRes
+  );
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed < 220, `Expected concurrent upstream calls (<220ms), took ${elapsed}ms`);
+  assert.equal(liveRes.statusCode, 200);
+  assert.equal(liveRes.body.fxSource, "live");
+  assert.equal(liveRes.body.quoteSource, "live");
+  assert.equal(liveRes.body.sectorSource, "fallback");
+  assert.equal(liveRes.body.isCustom, true);
+  assert.equal(liveRes.body.ticker.ath, 18, `Custom ticker ATH must not be pinned to 112; got ${liveRes.body.ticker.ath}`);
+});
+
+test("Review #6, #7 & #9: HTML step/a11y attributes, zero fee/spread preservation, and responsive data-label CSS", () => {
+  const html = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "public/styles.css"), "utf8");
+  const js = fs.readFileSync(path.join(ROOT, "public/app.js"), "utf8");
+
+  // #6: step="any" on equity and FX fields
+  assert.ok(/id="accountEquity"[^>]*step="any"/.test(html), "accountEquity must use step='any'");
+  assert.ok(/id="fxRateInput"[^>]*step="any"/.test(html), "fxRateInput must use step='any'");
+  assert.ok(/id="trEntryFx"[^>]*step="any"/.test(html), "trEntryFx must use step='any'");
+  assert.ok(/id="trExitFx"[^>]*step="any"/.test(html), "trExitFx must use step='any'");
+
+  // #7: no `|| 2` / `|| 20` overwriting explicit 0 fees
+  assert.ok(!/commissionUsd.*\|\|\s*2\b/.test(js), "Explicit 0 commissionUsd must not be overwritten by || 2");
+  assert.ok(!/fxSpreadBps.*\|\|\s*20\b/.test(js), "Explicit 0 fxSpreadBps must not be overwritten by || 20");
+
+  // #9: accessible file input, roving tab aria-controls, aria-invalid sync, container table labels
+  assert.ok(/id="journalCsvImport"[^>]*class="visually-hidden"/.test(html), "File input must use visually-hidden instead of hidden");
+  assert.ok(html.includes('aria-controls="panel-screener"'), "Tabs must declare aria-controls");
+  assert.ok(html.includes('tabindex="-1"'), "Inactive tabs must use roving tabindex=-1");
+  assert.ok(js.includes('setAttribute("aria-invalid"'), "app.js must sync aria-invalid on invalid sizer inputs");
+  assert.ok(css.includes("attr(data-label)"), "Stacked responsive table must render data-label via ::before");
+});
