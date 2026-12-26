@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { niceAxis, formatMoney, formatCompact } from "../public/engine/axis.js";
 import { FALLBACK_FX, TICKER_CATALOG } from "../public/engine/catalog.js";
 import { calculatePosition } from "../public/engine/sizer.js";
+import { scoreSetup } from "../public/engine/scorer.js";
 
 test("niceAxis returns clean rounded ascending ticks covering [rawMin, rawMax]", () => {
   const ax = niceAxis(-14250, 287400, 4);
@@ -125,4 +126,55 @@ test("Review Focus #5: calculatePosition flags tight stop on high-Beta stock and
   assert.equal(res.valid, true);
   assert.equal(res.stopTooTight, true);
   assert.equal(res.earningsTrap, true);
+});
+
+test("scoreSetup computes bounded 0-100 score, 5 pillars, and LEADING/LAGGING sector status", () => {
+  const pos = calculatePosition({
+    side: "LONG", homeCurrency: "HUF", fxRate: 342.5, accountEquityHome: 10_000_000,
+    riskPct: 1, entryUsd: 150.4, stopUsd: 139.0, targetUsd: 182.0, winRatePct: 55,
+    commissionUsd: 2, fxSpreadBps: 20, beta: 1.72, atrPct: 3.4, daysToEarnings: 58,
+  });
+  const nvdaScore = scoreSetup(TICKER_CATALOG.NVDA, pos);
+  assert.ok(nvdaScore.totalScore >= 0 && nvdaScore.totalScore <= 100);
+  assert.equal(nvdaScore.pillars.length, 5);
+  assert.equal(nvdaScore.sectorStatus, "LEADING SECTOR");
+  assert.ok(nvdaScore.relativeStrength1m > 2);
+
+  const amdPos = calculatePosition({
+    side: "LONG", homeCurrency: "HUF", fxRate: 342.5, accountEquityHome: 10_000_000,
+    riskPct: 1, entryUsd: 138.2, stopUsd: 128.0, targetUsd: 168.0, winRatePct: 50,
+    commissionUsd: 2, fxSpreadBps: 20, beta: 1.85, atrPct: 3.6, daysToEarnings: 35,
+  });
+  const amdScore = scoreSetup(TICKER_CATALOG.AMD, amdPos);
+  assert.equal(amdScore.sectorStatus, "LAGGING SECTOR");
+  assert.ok(amdScore.relativeStrength1m < -2);
+});
+
+test("Review Focus #5: scoreSetup heavily penalizes tight stop + imminent earnings trap", () => {
+  const baseTicker = { ...TICKER_CATALOG.NVDA, daysToEarnings: 45 };
+  const cleanPos = calculatePosition({
+    side: "LONG", homeCurrency: "HUF", fxRate: 342.5, accountEquityHome: 10_000_000,
+    riskPct: 1, entryUsd: 150, stopUsd: 138, targetUsd: 180, winRatePct: 55,
+    commissionUsd: 2, fxSpreadBps: 20, beta: 1.72, atrPct: 3.4, daysToEarnings: 45,
+  });
+  const trapTicker = { ...TICKER_CATALOG.NVDA, daysToEarnings: 3 };
+  const trapPos = calculatePosition({
+    side: "LONG", homeCurrency: "HUF", fxRate: 342.5, accountEquityHome: 10_000_000,
+    riskPct: 1, entryUsd: 150, stopUsd: 147.8, targetUsd: 156, winRatePct: 55,
+    commissionUsd: 2, fxSpreadBps: 20, beta: 2.1, atrPct: 4.5, daysToEarnings: 3,
+  });
+  const sClean = scoreSetup(baseTicker, cleanPos);
+  const sTrap = scoreSetup(trapTicker, trapPos);
+  assert.ok(sClean.totalScore - sTrap.totalScore >= 12, `Expected >=12pt penalty, got ${sClean.totalScore} vs ${sTrap.totalScore}`);
+  assert.ok(sTrap.warnings.length >= 2);
+});
+
+test("scoreSetup caps rating at PASS / POOR R:R when R:R < 1.0", () => {
+  const badRrPos = calculatePosition({
+    side: "LONG", homeCurrency: "USD", fxRate: 1, accountEquityHome: 20_000,
+    riskPct: 1, entryUsd: 150, stopUsd: 130, targetUsd: 162, winRatePct: 55,
+    commissionUsd: 2, fxSpreadBps: 0, beta: 1.2, atrPct: 2.5, daysToEarnings: 40,
+  });
+  const s = scoreSetup(TICKER_CATALOG.NVDA, badRrPos);
+  assert.equal(s.rating, "PASS / POOR R:R");
 });
