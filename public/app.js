@@ -806,7 +806,10 @@ function bindEvents() {
     document.getElementById("trExitFx").value = inp.fxRate.toFixed(fxDec);
     document.getElementById("trNotes").value = `Planned ${pos.rrRatio.toFixed(1)}R setup (edit exit & FX on close)`;
     selectTab("tab-btn-journal");
-    showToast(`Pre-filled ${state.ticker.symbol} (${pos.shares} sh) with flat live FX — edit exit when closed`);
+    const formEl = document.getElementById("tradeForm");
+    formEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    formEl.querySelector('button[type="submit"]')?.focus();
+    showToast(`Pre-filled ${state.ticker.symbol} (${pos.shares} sh) below — review & click Add Trade`);
   });
 
   // Enforce max=TODAY on all date pickers & auto-load historical ECB FX on past trade dates
