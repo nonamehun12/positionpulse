@@ -121,6 +121,50 @@ export function createMarketHandler({ fetchImpl = fetch } = {}) {
       return res.status(403).json({ ok: false, error: "Cross-site API access denied" });
     }
 
+    // Batch live refresh for all 12 watchlist tickers + their sector ETFs
+    if (String(req.query?.watchlist || "") === "1") {
+      const syms = Object.keys(TICKER_CATALOG);
+      const etfs = [...new Set(syms.map((s) => TICKER_CATALOG[s].sectorEtf))];
+      const [stockResults, etfResults] = await Promise.all([
+        Promise.allSettled(syms.map((s) => fetchChartSeries(fetchImpl, s))),
+        Promise.allSettled(etfs.map((e) => fetchChartSeries(fetchImpl, e))),
+      ]);
+      const etfMap = {};
+      etfs.forEach((e, i) => {
+        if (etfResults[i].status === "fulfilled") etfMap[e] = etfResults[i].value;
+      });
+      const tickers = {};
+      let liveCount = 0;
+      syms.forEach((s, i) => {
+        const snap = { ...TICKER_CATALOG[s] };
+        if (stockResults[i].status === "fulfilled") {
+          const d = stockResults[i].value;
+          snap.price = Number(d.last.toFixed(2));
+          snap.ath = Number(Math.max(snap.ath, d.high52, snap.price).toFixed(2));
+          snap.stockRet1m = Number(d.ret1m.toFixed(1));
+          snap.stockRet3m = Number(d.ret3m.toFixed(1));
+          if (d.atrPct !== null) snap.atrPct = d.atrPct;
+          liveCount++;
+        }
+        const sec = etfMap[snap.sectorEtf];
+        if (sec) {
+          snap.sectorRet1m = Number(sec.ret1m.toFixed(1));
+          snap.sectorRet3m = Number(sec.ret3m.toFixed(1));
+        }
+        tickers[s] = snap;
+      });
+      res.setHeader(
+        "Cache-Control",
+        liveCount > 0 ? "public, s-maxage=300, stale-while-revalidate=600" : "no-store"
+      );
+      return res.status(200).json({
+        ok: true,
+        liveCount,
+        tickers,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
     const rawTicker = String(req.query?.ticker || "NVDA").trim().toUpperCase();
     const rawBase = String(req.query?.base || "HUF").trim().toUpperCase();
 

@@ -81,12 +81,13 @@ export function calculatePosition(input) {
   const feePerShare = shares > 0 ? feeDragUsd / shares : feeDragUsd;
   const trueBreakevenUsd = side === "LONG" ? entryUsd + feePerShare : Math.max(0.01, entryUsd - feePerShare);
 
-  // Kelly Criterion: f* = p - (1 - p) / b
+  // Kelly Criterion: f* = p - (1 - p) / b, capped at 25% max single-position concentration
   const p = winRatePct / 100;
   const kellyFullPct = Math.max(0, (p - (1 - p) / Math.max(0.01, rrRatio)) * 100);
   const kellyHalfPct = kellyFullPct / 2;
-  const kellyRiskUsd = accountEquityUsd * (Math.min(10, kellyHalfPct) / 100);
-  const kellyShares = Math.max(0, Math.min(maxAffordableShares, Math.floor(kellyRiskUsd / effectiveRiskPerShare)));
+  const kellyRiskUsd = accountEquityUsd * (Math.min(5, kellyHalfPct) / 100);
+  const maxKellyPosShares = Math.floor((accountEquityUsd * 0.25) / (entryUsd * (1 + fxSpreadBps / 10000)));
+  const kellyShares = Math.max(0, Math.min(maxAffordableShares, maxKellyPosShares, Math.floor(kellyRiskUsd / effectiveRiskPerShare)));
 
   const stopDistPct = (riskPerShareUsd / entryUsd) * 100;
   const expectedDailyNoisePct = Math.max(atrPct, beta * 1.35);

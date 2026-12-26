@@ -2,7 +2,7 @@
 
 **Built for Global FinTech Innovation Challenge 2026 & ArgosX Most Secure Build**  
 - **Live App (Vercel):** https://positionpulse.vercel.app
-- **Automated Test Suite:** `npm test` (**32 / 32 tests passing**, zero runtime dependencies)
+- **Automated Test Suite:** `npm test` (**34 / 34 tests passing**, zero runtime dependencies)
 
 ## Problem
 Non-USD traders trading US equities (e.g., HUF, EUR, GBP, or CHF-denominated Interactive Brokers accounts) face two blind spots:

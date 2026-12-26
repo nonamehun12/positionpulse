@@ -50,20 +50,20 @@ test("IBKR v2: estimateWinRateFromJournal smooths small samples and summarizePor
 });
 
 test("IBKR v2: scoreSetup computes Catch-Up Potential Gain (rewarding ATH pullback + sector lag) and Target Hit Probability", () => {
-  // Lagging quality stock with ATH pullback (AMD: -39% from ATH, -6.6% vs SMH, 81% Buy)
-  const amdPos = calculatePosition({
+  // Lagging quality stock with ATH pullback (NVDA Dec 2026: -41.7% from ATH, -13.8% vs SMH, 91% Buy)
+  const nvdaPos = calculatePosition({
     side: "LONG", homeCurrency: "HUF", fxRate: 342, accountEquityHome: 8_000_000,
-    riskPct: 1, entryUsd: 138.2, stopUsd: 127.0, targetUsd: 176.0, winRatePct: 58,
-    commissionUsd: 0.70, fxSpreadBps: 3, beta: 1.85, atrPct: 3.6, daysToEarnings: 35,
+    riskPct: 1, entryUsd: 141.83, stopUsd: 127.0, targetUsd: 195.0, winRatePct: 58,
+    commissionUsd: 0.70, fxSpreadBps: 3, beta: 1.72, atrPct: 5.3, daysToEarnings: 58,
   });
-  const amdScore = scoreSetup(TICKER_CATALOG.AMD, amdPos);
-  assert.ok(amdScore.potential, "scoreSetup must return potential & probability object");
-  assert.ok(amdScore.potential.athReclaimGainPct > 5, "ATH pullback should contribute positive catch-up gain");
-  assert.ok(amdScore.potential.sectorCatchUpGainPct > 2, "Sector lag on quality stock should contribute positive catch-up gain");
-  assert.ok(amdScore.potential.blendedPotentialGainPct > 15, `Expected strong blended potential gain for AMD, got ${amdScore.potential.blendedPotentialGainPct}`);
-  assert.ok(amdScore.potential.targetHitChancePct >= 15 && amdScore.potential.targetHitChancePct <= 85);
-  assert.ok(amdScore.potential.breakevenChancePct > 0 && amdScore.potential.breakevenChancePct < 60);
-  assert.ok(Number.isFinite(amdScore.potential.expectedValueHome));
+  const nvdaScore = scoreSetup(TICKER_CATALOG.NVDA, nvdaPos);
+  assert.ok(nvdaScore.potential, "scoreSetup must return potential & probability object");
+  assert.ok(nvdaScore.potential.athReclaimGainPct > 5, "ATH pullback should contribute positive catch-up gain");
+  assert.ok(nvdaScore.potential.sectorCatchUpGainPct > 2, "Sector lag on quality stock should contribute positive catch-up gain");
+  assert.ok(nvdaScore.potential.blendedPotentialGainPct > 15, `Expected strong blended potential gain for NVDA, got ${nvdaScore.potential.blendedPotentialGainPct}`);
+  assert.ok(nvdaScore.potential.targetHitChancePct >= 15 && nvdaScore.potential.targetHitChancePct <= 85);
+  assert.ok(nvdaScore.potential.breakevenChancePct > 0 && nvdaScore.potential.breakevenChancePct < 60);
+  assert.ok(Number.isFinite(nvdaScore.potential.expectedValueHome));
 });
 
 test("IBKR v2: /api/market computes live ATR% and Beta from 3M OHLC series for custom tickers", async () => {
@@ -179,4 +179,50 @@ test("IBKR v2: /api/backtest computes real historical backward trade with FX dec
   assert.ok(okRes.body.metrics.stockPnlHome > 0, "Stock alpha should be positive (+20%)");
   assert.ok(okRes.body.metrics.fxPnlHome < 0, "FX translation should be negative (USD/HUF fell 360 -> 342)");
   assert.ok(okRes.body.maxDrawdownPct < 0, "Should report intra-trade max drawdown (120 -> 110 = -8.3%)");
+
+  // Reject future dates ("we are not wizards")
+  const futureRes = makeMockRes();
+  await handler({
+    method: "GET",
+    query: { ticker: "NVDA", start: "2026-12-20", end: "2099-01-01", base: "HUF" },
+    headers: {},
+  }, futureRes);
+  assert.equal(futureRes.statusCode, 400, "Future backtest end dates must be rejected with 400");
+});
+
+test("IBKR v2.1: Half-Kelly caps single-position concentration at <= 25% of account equity", () => {
+  const pos = calculatePosition({
+    side: "LONG", homeCurrency: "HUF", fxRate: 342, accountEquityHome: 8_000_000,
+    riskPct: 1.0, entryUsd: 141.83, stopUsd: 127.47, targetUsd: 182.0, winRatePct: 58,
+    commissionUsd: 0.7, fxSpreadBps: 3, beta: 1.72, atrPct: 5.3, daysToEarnings: 58,
+  });
+  const equityUsd = 8_000_000 / 342;
+  const kellyNotionalUsd = pos.kellyShares * 141.83;
+  assert.ok(
+    kellyNotionalUsd <= equityUsd * 0.255,
+    `Kelly notional ($${kellyNotionalUsd.toFixed(0)}) must not exceed 25% of account ($${(equityUsd * 0.25).toFixed(0)})`
+  );
+});
+
+test("IBKR v2.1: /api/market?watchlist=1 returns live batch snapshot for all 12 catalog symbols", async () => {
+  const mockFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      chart: {
+        result: [{
+          meta: { regularMarketPrice: 250.5, fiftyTwoWeekHigh: 310.0 },
+          indicators: { quote: [{ close: [220, 230, 240, 250.5], high: [225, 235, 245, 255], low: [215, 225, 235, 245] }] },
+        }],
+      },
+    }),
+  });
+  const res = makeMockRes();
+  await createMarketHandler({ fetchImpl: mockFetch })(
+    { method: "GET", query: { watchlist: "1" }, headers: { "sec-fetch-site": "same-origin" } },
+    res
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.ok, true);
+  assert.ok(res.body.tickers && Object.keys(res.body.tickers).length >= 12);
+  assert.equal(res.body.tickers.NVDA.price, 250.5);
 });

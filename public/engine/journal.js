@@ -1,28 +1,28 @@
 export const SAMPLE_TRADES = [
   {
     id: "tr-1", date: "2026-11-18", symbol: "NVDA", side: "LONG", currency: "HUF",
-    shares: 45, entryUsd: 138.5, exitUsd: 151.2, entryFx: 356.0, exitFx: 349.5,
-    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Blackwell earnings pullback reclaim",
+    shares: 35, entryUsd: 148.5, exitUsd: 161.2, entryFx: 356.0, exitFx: 349.5,
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Blackwell pullback reclaim",
   },
   {
     id: "tr-2", date: "2026-11-26", symbol: "VRT", side: "LONG", currency: "HUF",
-    shares: 35, entryUsd: 115.0, exitUsd: 126.8, entryFx: 351.2, exitFx: 348.0,
-    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Leading XLI sector breakout",
+    shares: 25, entryUsd: 168.0, exitUsd: 185.5, entryFx: 351.2, exitFx: 348.0,
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Leading XLI sector bounce",
   },
   {
-    id: "tr-3", date: "2026-12-04", symbol: "AMD", side: "LONG", currency: "HUF",
-    shares: 40, entryUsd: 145.0, exitUsd: 138.4, entryFx: 349.0, exitFx: 346.2,
-    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Stopped out — lagged SMH sector",
+    id: "tr-3", date: "2026-12-04", symbol: "ALAB", side: "LONG", currency: "HUF",
+    shares: 20, entryUsd: 224.0, exitUsd: 207.0, entryFx: 349.0, exitFx: 346.2,
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Stopped out — high ATR volatility",
   },
   {
     id: "tr-4", date: "2026-12-12", symbol: "CLS", side: "LONG", currency: "HUF",
-    shares: 55, entryUsd: 94.0, exitUsd: 103.5, entryFx: 346.8, exitFx: 341.2,
-    commissionUsd: 0.7, fxSpreadBps: 3, notes: "800G switching momentum; HUF strengthened",
+    shares: 25, entryUsd: 198.0, exitUsd: 228.5, entryFx: 346.8, exitFx: 341.2,
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "800G switching breakout; HUF strengthened",
   },
   {
-    id: "tr-5", date: "2026-12-19", symbol: "ALAB", side: "LONG", currency: "HUF",
-    shares: 30, entryUsd: 121.0, exitUsd: 129.6, entryFx: 344.0, exitFx: 342.5,
-    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Clean 2.6R continuation setup",
+    id: "tr-5", date: "2026-12-19", symbol: "AMD", side: "LONG", currency: "HUF",
+    shares: 12, entryUsd: 442.0, exitUsd: 481.0, entryFx: 344.0, exitFx: 342.5,
+    commissionUsd: 0.7, fxSpreadBps: 3, notes: "Clean 2.6R SMH sector leader",
   },
 ];
 

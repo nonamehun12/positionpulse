@@ -90,8 +90,12 @@ export function createBacktestHandler({ fetchImpl = fetch } = {}) {
     if (!ALLOWED_BASES.has(base)) {
       return res.status(400).json({ ok: false, error: "Unsupported base currency" });
     }
+    const todayIso = new Date().toISOString().slice(0, 10);
     if (!VALID_DATE_RE.test(start) || !VALID_DATE_RE.test(end) || start >= end) {
       return res.status(400).json({ ok: false, error: "Start date must be strictly before End date (YYYY-MM-DD)" });
+    }
+    if (start > todayIso || end > todayIso) {
+      return res.status(400).json({ ok: false, error: "Backtest dates cannot be in the future" });
     }
 
     const [stockRes, fxRes] = await Promise.allSettled([

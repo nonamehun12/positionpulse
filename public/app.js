@@ -12,7 +12,8 @@ import {
 } from "/engine/journal.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const STORAGE_KEY = "positionpulse_trades_v2";
+const STORAGE_KEY = "positionpulse_trades_v3";
+const TODAY_ISO = new Date().toISOString().slice(0, 10);
 
 const state = {
   homeCurrency: "HUF",
@@ -22,6 +23,7 @@ const state = {
   sectorSource: "fallback",
   isCustom: false,
   ticker: { ...TICKER_CATALOG.NVDA },
+  watchlistCatalog: Object.fromEntries(Object.entries(TICKER_CATALOG).map(([k, v]) => [k, { ...v }])),
   side: "LONG",
   simEarningsTrap: false,
   lastBacktest: null,
@@ -54,9 +56,9 @@ function themeColors() {
 function loadTrades() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
+    if (raw !== null) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {
     // storage disabled — fall back to sample trades
@@ -149,8 +151,16 @@ function renderPortfolioBar(inputs) {
   const port = summarizePortfolio(inputs.accountEquityHome, state.trades, curr, state.fxRates);
   const fx = Math.max(0.0001, inputs.fxRate || 1);
   document.getElementById("portNetLiqVal").textContent = formatMoney(port.netLiquidationHome, curr);
-  document.getElementById("portNetLiqUsd").textContent =
-    curr === "USD" ? `Start: ${formatMoney(port.startingEquityHome, "USD")}` : `≈ ${formatMoney(port.netLiquidationHome / fx, "USD")} USD equiv.`;
+  const usdEq = formatMoney(port.netLiquidationHome / fx, "USD");
+  if (port.count === 0) {
+    document.getElementById("portNetLiqUsd").textContent =
+      curr === "USD" ? "100% Cash · 0 logged trades" : `100% Cash (${usdEq} USD equiv. · edit Starting Cash left)`;
+  } else {
+    document.getElementById("portNetLiqUsd").textContent =
+      curr === "USD"
+        ? `Cash ${formatMoney(port.startingEquityHome, "USD")} + Realized P&L`
+        : `≈ ${usdEq} USD equiv. · Start Cash ${formatCompact(port.startingEquityHome, curr)}`;
+  }
 
   const pnlNode = document.getElementById("portTotalPnlVal");
   pnlNode.textContent = `${port.totalNetPnlHome >= 0 ? "+" : ""}${formatMoney(port.totalNetPnlHome, curr)}`;
@@ -162,6 +172,35 @@ function renderPortfolioBar(inputs) {
     `Stock ${port.totalStockPnlHome >= 0 ? "+" : ""}${formatCompact(port.totalStockPnlHome, curr)} · FX ${port.totalFxPnlHome >= 0 ? "+" : ""}${formatCompact(port.totalFxPnlHome, curr)} · Fees -${formatCompact(port.totalFeesHome, curr)}`;
   document.getElementById("portWinPfVal").textContent =
     `Journal Win Rate ${port.winRatePct.toFixed(0)}% · Profit Factor ${port.profitFactor.toFixed(2)}`;
+}
+
+async function refreshWatchlistLive() {
+  try {
+    const res = await fetch("/api/market?watchlist=1");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data?.ok && data.tickers) {
+      state.watchlistCatalog = data.tickers;
+      renderWatchlist(readSizerInputs());
+    }
+  } catch {
+    // keep verified Dec 2026 baseline catalog
+  }
+}
+
+async function fetchHistoricalFxForDate(dateStr, curr) {
+  if (curr === "USD") return 1.0;
+  const safeDate = dateStr && dateStr <= TODAY_ISO ? dateStr : TODAY_ISO;
+  try {
+    const res = await fetch(`https://api.frankfurter.dev/v1/${encodeURIComponent(safeDate)}?from=USD&to=${encodeURIComponent(curr)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const rate = Number(data?.rates?.[curr]);
+    if (Number.isFinite(rate) && rate > 0) return rate;
+  } catch {
+    // fall back to current live/cached rate
+  }
+  return state.fxRates[curr] || 1;
 }
 
 async function fetchMarketData(symbol, base) {
@@ -522,7 +561,7 @@ function renderEquitySvg(curve, curr) {
 function renderWatchlist(baseInputs) {
   const tbody = document.getElementById("watchlistTbody");
   clearNode(tbody);
-  for (const t of Object.values(TICKER_CATALOG)) {
+  for (const t of Object.values(state.watchlistCatalog)) {
     const stopDist = Math.max(0.03, (t.atrPct * 1.9) / 100);
     const pos = calculatePosition({
       ...baseInputs,
@@ -664,6 +703,10 @@ function bindEvents() {
       showToast("Start date must be strictly before End date");
       return;
     }
+    if (start > TODAY_ISO || end > TODAY_ISO) {
+      showToast("Dates cannot be in the future — backtest historical dates only");
+      return;
+    }
 
     const badge = document.getElementById("btSourceBadge");
     badge.textContent = "Running…";
@@ -758,11 +801,45 @@ function bindEvents() {
     document.getElementById("trEntryUsd").value = inp.entryUsd.toFixed(2);
     document.getElementById("trExitUsd").value = inp.targetUsd.toFixed(2);
     const fxDec = state.homeCurrency === "HUF" ? 2 : 4;
+    document.getElementById("trDate").value = TODAY_ISO;
     document.getElementById("trEntryFx").value = inp.fxRate.toFixed(fxDec);
-    document.getElementById("trExitFx").value = (state.homeCurrency === "USD" ? 1 : inp.fxRate * 0.99).toFixed(fxDec);
-    document.getElementById("trNotes").value = `${pos.rrRatio.toFixed(1)}R planned setup`;
+    document.getElementById("trExitFx").value = inp.fxRate.toFixed(fxDec);
+    document.getElementById("trNotes").value = `Planned ${pos.rrRatio.toFixed(1)}R setup (edit exit & FX on close)`;
     selectTab("tab-btn-journal");
-    showToast(`Pre-filled ${state.ticker.symbol} (${pos.shares} sh) in Trade Journal`);
+    showToast(`Pre-filled ${state.ticker.symbol} (${pos.shares} sh) with flat live FX — edit exit when closed`);
+  });
+
+  // Enforce max=TODAY on all date pickers & auto-load historical ECB FX on past trade dates
+  for (const id of ["trDate", "btStart", "btEnd"]) {
+    document.getElementById(id).max = TODAY_ISO;
+  }
+
+  const populateHistoricalFx = async (silent = false) => {
+    const dt = document.getElementById("trDate").value;
+    if (!dt) return;
+    if (dt > TODAY_ISO) {
+      document.getElementById("trDate").value = TODAY_ISO;
+      showToast("Future dates are not allowed — reset to today");
+      return;
+    }
+    const rate = await fetchHistoricalFxForDate(dt, state.homeCurrency);
+    const fxDec = state.homeCurrency === "HUF" ? 2 : 4;
+    const liveRate = state.fxRates[state.homeCurrency] || rate;
+    document.getElementById("trEntryFx").value = rate.toFixed(fxDec);
+    document.getElementById("trExitFx").value = liveRate.toFixed(fxDec);
+    if (!silent) {
+      showToast(`Loaded historical ECB FX for ${dt}: 1 USD = ${rate.toFixed(fxDec)} ${state.homeCurrency}`);
+    }
+  };
+
+  document.getElementById("trDate").addEventListener("change", () => populateHistoricalFx(false));
+  document.getElementById("autoHistFxBtn").addEventListener("click", () => populateHistoricalFx(false));
+
+  document.getElementById("loadSampleTradesBtn").addEventListener("click", () => {
+    state.trades = SAMPLE_TRADES.map((t) => ({ ...t }));
+    saveTrades();
+    renderAll();
+    showToast("Loaded 5 Dec 2026 IBKR sample trades");
   });
 
   // Add Trade form
@@ -771,6 +848,11 @@ function bindEvents() {
     const form = e.currentTarget;
     if (!form.checkValidity()) {
       form.reportValidity();
+      return;
+    }
+    const trDate = document.getElementById("trDate").value || TODAY_ISO;
+    if (trDate > TODAY_ISO) {
+      showToast("Cannot log a trade in the future");
       return;
     }
     const sym = document.getElementById("trSymbol").value.trim().toUpperCase().replace(/[^A-Z0-9.-]/g, "").slice(0, 10);
@@ -848,3 +930,4 @@ function renderBacktestResult(data, curr) {
 
 bindEvents();
 fetchMarketData("NVDA", "HUF");
+refreshWatchlistLive();

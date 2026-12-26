@@ -42,9 +42,9 @@
 
   <main class="shell">
     <!-- Always-Visible IBKR Portfolio Summary Bar -->
-    <section class="portfolio-bar" aria-label="Portfolio Net Liquidation and Total P&amp;L">
+    <section class="portfolio-bar" aria-label="Portfolio Cash, Net Liquidation and Total P&amp;L">
       <div class="pbar-item">
-        <span class="pbar-label">IBKR Net Liquidation</span>
+        <span class="pbar-label">Cash &amp; Net Liquidation</span>
         <strong id="portNetLiqVal" class="pbar-val">—</strong>
         <span id="portNetLiqUsd" class="pbar-sub">—</span>
       </div>
@@ -123,7 +123,7 @@
 
         <div class="input-grid">
           <div class="field">
-            <label for="accountEquity">Account Equity (<span id="eqCurrLabel">HUF</span>)</label>
+            <label for="accountEquity">Starting Cash (<span id="eqCurrLabel">HUF</span>)</label>
             <input id="accountEquity" type="number" min="1" step="any" value="8000000" required />
           </div>
           <div class="field">
@@ -156,14 +156,14 @@
           </div>
           <div class="field">
             <div class="field-label-row">
-              <label for="winRatePct">Win Rate (% Kelly)</label>
+              <label for="winRatePct">Win Rate %</label>
               <label class="inline-check"><input id="winRateAutoToggle" type="checkbox" checked /> Auto</label>
             </div>
             <input id="winRatePct" type="number" min="10" max="90" step="0.5" value="66" required />
           </div>
           <div class="field">
             <div class="field-label-row">
-              <label for="daysToEarningsInput">Next Earnings</label>
+              <label for="daysToEarningsInput">Earnings</label>
               <span id="autoEarningsTag" class="meta-tag">Auto</span>
             </div>
             <div class="earnings-auto-box">
@@ -175,7 +175,7 @@
 
         <div class="sizer-actions">
           <button id="autoLevelsBtn" type="button" class="btn btn-secondary">Auto ATR Stop &amp; Target</button>
-          <button id="sendToJournalBtn" type="button" class="btn btn-accent">Log Setup to Journal</button>
+          <button id="sendToJournalBtn" type="button" class="btn btn-accent">Paper-Plan to Journal</button>
         </div>
 
         <hr class="divider" />
@@ -282,6 +282,7 @@
                 <p class="subcard-sub">Exposes how USD/Home FX moves and fees impact your real equity curve</p>
               </div>
               <div class="chart-actions">
+                <button id="loadSampleTradesBtn" type="button" class="btn btn-secondary btn-sm">Load Sample</button>
                 <label class="btn btn-secondary btn-sm file-btn" for="journalCsvImport">
                   Import CSV
                   <input id="journalCsvImport" type="file" accept=".csv" class="visually-hidden" />
@@ -316,8 +317,12 @@
           </article>
 
           <form id="tradeForm" class="trade-form" novalidate>
+            <div class="trade-form-head">
+              <span class="subcard-sub">Log Closed Trade (past dates auto-load historical ECB FX — editable anytime)</span>
+              <button id="autoHistFxBtn" type="button" class="btn btn-secondary btn-xs">Auto-Load Historical FX for Date</button>
+            </div>
             <div class="trade-form-grid">
-              <input id="trDate" type="date" value="2026-12-26" required aria-label="Trade date" />
+              <input id="trDate" type="date" value="2026-12-24" max="2026-12-26" required aria-label="Trade date" />
               <input id="trSymbol" type="text" placeholder="Ticker (NVDA)" maxlength="10" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,9}" required aria-label="Ticker" />
               <select id="trSide" aria-label="Side"><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
               <input id="trShares" type="number" min="1" step="1" placeholder="Shares" required aria-label="Shares" />

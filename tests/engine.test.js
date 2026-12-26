@@ -130,25 +130,25 @@ test("Review Focus #5: calculatePosition flags tight stop on high-Beta stock and
 });
 
 test("scoreSetup computes bounded 0-100 score, 5 pillars, and LEADING/LAGGING sector status", () => {
-  const pos = calculatePosition({
+  const metaPos = calculatePosition({
     side: "LONG", homeCurrency: "HUF", fxRate: 342.5, accountEquityHome: 10_000_000,
-    riskPct: 1, entryUsd: 150.4, stopUsd: 139.0, targetUsd: 182.0, winRatePct: 55,
-    commissionUsd: 2, fxSpreadBps: 20, beta: 1.72, atrPct: 3.4, daysToEarnings: 58,
+    riskPct: 1, entryUsd: 736.89, stopUsd: 685.0, targetUsd: 880.0, winRatePct: 55,
+    commissionUsd: 0.7, fxSpreadBps: 3, beta: 1.28, atrPct: 3.5, daysToEarnings: 34,
   });
-  const nvdaScore = scoreSetup(TICKER_CATALOG.NVDA, pos);
-  assert.ok(nvdaScore.totalScore >= 0 && nvdaScore.totalScore <= 100);
-  assert.equal(nvdaScore.pillars.length, 5);
-  assert.equal(nvdaScore.sectorStatus, "LEADING SECTOR");
-  assert.ok(nvdaScore.relativeStrength1m > 2);
+  const metaScore = scoreSetup(TICKER_CATALOG.META, metaPos);
+  assert.ok(metaScore.totalScore >= 0 && metaScore.totalScore <= 100);
+  assert.equal(metaScore.pillars.length, 5);
+  assert.equal(metaScore.sectorStatus, "LEADING SECTOR");
+  assert.ok(metaScore.relativeStrength1m > 2);
 
-  const amdPos = calculatePosition({
+  const nvdaPos = calculatePosition({
     side: "LONG", homeCurrency: "HUF", fxRate: 342.5, accountEquityHome: 10_000_000,
-    riskPct: 1, entryUsd: 138.2, stopUsd: 128.0, targetUsd: 168.0, winRatePct: 50,
-    commissionUsd: 2, fxSpreadBps: 20, beta: 1.85, atrPct: 3.6, daysToEarnings: 35,
+    riskPct: 1, entryUsd: 141.83, stopUsd: 127.0, targetUsd: 195.0, winRatePct: 50,
+    commissionUsd: 0.7, fxSpreadBps: 3, beta: 1.72, atrPct: 5.3, daysToEarnings: 58,
   });
-  const amdScore = scoreSetup(TICKER_CATALOG.AMD, amdPos);
-  assert.equal(amdScore.sectorStatus, "LAGGING SECTOR");
-  assert.ok(amdScore.relativeStrength1m < -2);
+  const nvdaScore = scoreSetup(TICKER_CATALOG.NVDA, nvdaPos);
+  assert.equal(nvdaScore.sectorStatus, "LAGGING SECTOR");
+  assert.ok(nvdaScore.relativeStrength1m < -2);
 });
 
 test("Review Focus #5: scoreSetup heavily penalizes tight stop + imminent earnings trap", () => {
@@ -232,23 +232,23 @@ test("Review #1: summarizeJournal converts trade FX cleanly when switching homeC
 });
 
 test("Review #4: scoreSetup inverts directional pillars and labels for SHORT setups", () => {
-  const shortAmdPos = calculatePosition({
+  const shortTslaPos = calculatePosition({
     side: "SHORT", homeCurrency: "USD", fxRate: 1, accountEquityHome: 25_000,
-    riskPct: 1, entryUsd: 138.2, stopUsd: 148.0, targetUsd: 108.0, winRatePct: 54,
-    commissionUsd: 2, fxSpreadBps: 0, beta: 1.85, atrPct: 3.6, daysToEarnings: 35,
+    riskPct: 1, entryUsd: 393.52, stopUsd: 425.0, targetUsd: 300.0, winRatePct: 54,
+    commissionUsd: 0.7, fxSpreadBps: 0, beta: 2.24, atrPct: 4.7, daysToEarnings: 28,
   });
-  const shortAmdScore = scoreSetup(TICKER_CATALOG.AMD, shortAmdPos);
-  assert.ok(shortAmdScore.rating !== "STRONG BUY SETUP", `SHORT setup must not say STRONG BUY SETUP, got ${shortAmdScore.rating}`);
+  const shortTslaScore = scoreSetup(TICKER_CATALOG.TSLA, shortTslaPos);
+  assert.ok(shortTslaScore.rating !== "STRONG BUY SETUP", `SHORT setup must not say STRONG BUY SETUP, got ${shortTslaScore.rating}`);
 
-  const shortNvdaPos = calculatePosition({
+  const shortAmznPos = calculatePosition({
     side: "SHORT", homeCurrency: "USD", fxRate: 1, accountEquityHome: 25_000,
-    riskPct: 1, entryUsd: 150.4, stopUsd: 160.0, targetUsd: 121.6, winRatePct: 54,
-    commissionUsd: 2, fxSpreadBps: 0, beta: 1.72, atrPct: 3.4, daysToEarnings: 58,
+    riskPct: 1, entryUsd: 274.21, stopUsd: 295.0, targetUsd: 210.0, winRatePct: 54,
+    commissionUsd: 0.7, fxSpreadBps: 0, beta: 1.18, atrPct: 2.4, daysToEarnings: 39,
   });
-  const shortNvdaScore = scoreSetup(TICKER_CATALOG.NVDA, shortNvdaPos);
+  const shortAmznScore = scoreSetup(TICKER_CATALOG.AMZN, shortAmznPos);
   assert.ok(
-    shortAmdScore.totalScore > shortNvdaScore.totalScore,
-    `Lagging stock (AMD ${shortAmdScore.totalScore}) should score higher as a SHORT than leading stock (NVDA ${shortNvdaScore.totalScore})`
+    shortTslaScore.totalScore > shortAmznScore.totalScore,
+    `Overvalued weak-consensus stock (TSLA ${shortTslaScore.totalScore}) should score higher as a SHORT than leading high-conviction stock (AMZN ${shortAmznScore.totalScore})`
   );
 });
 
