@@ -86,3 +86,31 @@ test("vercel.json enforces strict CSP, HSTS, XFO, nosniff, Referrer-Policy, Perm
   assert.equal(map["cross-origin-opener-policy"], "same-origin");
   assert.equal(map["cross-origin-resource-policy"], "same-origin");
 });
+
+test("Review Focus #3 & Modern Web Guidance: public/index.html has zero inline scripts/styles and accessible landmarks", () => {
+  const html = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "public/styles.css"), "utf8");
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), "No inline <script> blocks allowed under strict CSP");
+  assert.ok(!/\son[a-z]+=/i.test(html), "No inline on*= event handlers allowed");
+  assert.ok(!/\sstyle=/i.test(html), "No inline style= attributes allowed under strict style-src 'self'");
+  assert.ok(html.includes('role="tablist"'), "Accessible tablist required");
+  assert.ok(html.includes('role="tabpanel"'), "Accessible tabpanel required");
+  assert.ok(html.includes('role="region"') && html.includes('tabindex="0"'), "Accessible keyboard-scrollable table region required");
+  assert.ok(css.includes("container-type: inline-size"), "Container-query responsive table required");
+  assert.ok(css.includes(":user-invalid"), "Modern post-interaction form validation required");
+  assert.ok(css.includes("color-scheme"), "Modern color-scheme declaration required");
+  assert.ok(fs.existsSync(path.join(ROOT, "public/logo.svg")), "Custom SVG logo required");
+});
+
+test("DOM integrity & zero innerHTML XSS sink audit across public/app.js", () => {
+  const html = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
+  const js = fs.readFileSync(path.join(ROOT, "public/app.js"), "utf8");
+  assert.ok(!/\.innerHTML\s*=/.test(js), "public/app.js must not use innerHTML (zero DOM XSS sinks)");
+  assert.ok(!/\.outerHTML\s*=/.test(js), "public/app.js must not use outerHTML");
+  assert.ok(!/\.style\./.test(js), "public/app.js must not set inline element.style under strict style-src 'self'");
+
+  const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+  const jsIds = [...js.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]);
+  const missing = jsIds.filter((id) => !htmlIds.has(id));
+  assert.deepEqual(missing, [], `Missing DOM IDs in public/index.html: ${missing.join(", ")}`);
+});

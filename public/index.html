@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>PositionPulse — FX-Aware Trading Position Sizer, 0–100 Setup Scorer &amp; Trade Journal</title>
+  <meta name="description" content="Multi-currency US equity position sizer, IBKR fee & FX translation decomposer, 0-100 multi-factor setup scorer, and sector-relative strength workbench." />
+  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/logo.svg" alt="PositionPulse logo" class="brand-logo" width="38" height="38" />
+      <div>
+        <div class="brand-row">
+          <h1>PositionPulse</h1>
+          <span class="ver-pill">FX Trading Desk</span>
+          <span id="fxSourceBadge" class="status-pill">FX: Loading…</span>
+        </div>
+        <p class="subtitle">Non-USD Position Sizer, 0–100 Risk-Adjusted Setup Scorer &amp; FX-Decomposed Trade Journal</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <form id="tickerSearchForm" class="search-form" novalidate>
+        <label class="visually-hidden" for="tickerInput">US Ticker Symbol</label>
+        <input id="tickerInput" type="text" value="NVDA" maxlength="10" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,9}" required placeholder="Ticker (e.g. NVDA)" />
+        <button type="submit" class="btn btn-primary">Analyze</button>
+      </form>
+      <label class="visually-hidden" for="homeCurrency">Home Account Currency</label>
+      <select id="homeCurrency" aria-label="Home account currency">
+        <option value="HUF" selected>Account: HUF (Ft)</option>
+        <option value="EUR">Account: EUR (€)</option>
+        <option value="GBP">Account: GBP (£)</option>
+        <option value="CHF">Account: CHF</option>
+        <option value="USD">Account: USD ($)</option>
+      </select>
+      <button id="themeToggleBtn" type="button" class="btn btn-secondary">Light Mode</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Top Live Signal Strip -->
+    <section class="kpi-strip" aria-label="Active Setup Key Metrics">
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">0–100 Setup Conviction</span>
+          <span id="kpiRatingBadge" class="badge badge-good">—</span>
+        </div>
+        <strong id="kpiScoreVal" class="kpi-value">—</strong>
+        <span id="kpiSectorStatus" class="kpi-sub">—</span>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Optimal Position Size</span>
+          <span id="kpiKellyTag" class="meta-tag">—</span>
+        </div>
+        <strong id="kpiSharesVal" class="kpi-value">—</strong>
+        <span id="kpiPositionValue" class="kpi-sub">—</span>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">True Breakeven &amp; R:R</span>
+          <span id="kpiRrTag" class="meta-tag">—</span>
+        </div>
+        <strong id="kpiBreakevenVal" class="kpi-value">—</strong>
+        <span id="kpiFeeDrag" class="kpi-sub">—</span>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">Live USD FX &amp; Max Risk</span>
+          <span id="kpiFxRateTag" class="meta-tag">—</span>
+        </div>
+        <strong id="kpiRiskHomeVal" class="kpi-value">—</strong>
+        <span id="kpiRewardHomeSub" class="kpi-sub">—</span>
+      </article>
+    </section>
+
+    <div class="workspace">
+      <!-- Left Sidebar: FX-Aware Position Sizer & Fee Controls -->
+      <aside class="panel sizer-panel" aria-label="Position Sizer Controls">
+        <div class="panel-head">
+          <h2>FX Position Sizer</h2>
+          <div class="side-toggle" role="group" aria-label="Trade direction">
+            <button id="sideLongBtn" type="button" class="side-btn active" aria-pressed="true">LONG</button>
+            <button id="sideShortBtn" type="button" class="side-btn" aria-pressed="false">SHORT</button>
+          </div>
+        </div>
+
+        <div id="sizerError" class="alert-box alert-danger" role="alert" hidden></div>
+
+        <div class="input-grid">
+          <div class="field">
+            <label for="accountEquity">Account Equity (<span id="eqCurrLabel">HUF</span>)</label>
+            <input id="accountEquity" type="number" min="100" step="10000" value="8000000" required />
+          </div>
+          <div class="field">
+            <label for="riskPct">Risk per Trade (%)</label>
+            <input id="riskPct" type="number" min="0.1" max="25" step="0.25" value="1.0" required />
+          </div>
+          <div class="field">
+            <label for="entryUsd">Entry Price (USD)</label>
+            <input id="entryUsd" type="number" min="0.01" step="0.1" value="150.40" required />
+          </div>
+          <div class="field">
+            <label for="stopUsd">Stop-Loss (USD)</label>
+            <input id="stopUsd" type="number" min="0.01" step="0.1" value="139.00" required />
+          </div>
+          <div class="field">
+            <label for="targetUsd">Take-Profit (USD)</label>
+            <input id="targetUsd" type="number" min="0.01" step="0.1" value="182.00" required />
+          </div>
+          <div class="field">
+            <label for="fxRateInput">USD / <span id="fxCurrLabel">HUF</span> Rate</label>
+            <input id="fxRateInput" type="number" min="0.01" step="0.1" value="342.50" required />
+          </div>
+          <div class="field">
+            <label for="commissionUsd">IBKR Round-Trip Fee ($)</label>
+            <input id="commissionUsd" type="number" min="0" step="0.5" value="2.00" required />
+          </div>
+          <div class="field">
+            <label for="fxSpreadBps">FX Spread (bps, 20 = 0.2%)</label>
+            <input id="fxSpreadBps" type="number" min="0" max="300" step="5" value="20" required />
+          </div>
+          <div class="field">
+            <label for="winRatePct">Est. Win Rate (% for Kelly)</label>
+            <input id="winRatePct" type="number" min="10" max="90" step="1" value="54" required />
+          </div>
+          <div class="field">
+            <label for="daysToEarningsInput">Days to Earnings</label>
+            <input id="daysToEarningsInput" type="number" min="0" max="120" step="1" value="58" required />
+          </div>
+        </div>
+
+        <div class="sizer-actions">
+          <button id="autoLevelsBtn" type="button" class="btn btn-secondary">Auto ATR Stop &amp; Target</button>
+          <button id="sendToJournalBtn" type="button" class="btn btn-accent">Log Setup to Journal</button>
+        </div>
+
+        <hr class="divider" />
+        <div class="mini-section">
+          <div class="panel-head compact">
+            <h3 class="mini-title">Live Warnings &amp; Risk Gates</h3>
+            <span id="betaAtrTag" class="meta-tag">—</span>
+          </div>
+          <ul id="warningList" class="warning-list"></ul>
+        </div>
+      </aside>
+
+      <!-- Right Main Workspace: Accessible 3-Tab Panel -->
+      <section class="panel main-panel">
+        <div class="tabs-bar">
+          <div class="tablist" role="tablist" aria-label="Trading Workspace Views">
+            <button type="button" role="tab" id="tab-btn-screener" aria-selected="true" class="tab-btn" data-panel="panel-screener">0–100 Setup &amp; Sector Alpha</button>
+            <button type="button" role="tab" id="tab-btn-journal" aria-selected="false" class="tab-btn" data-panel="panel-journal">FX Trade Journal</button>
+            <button type="button" role="tab" id="tab-btn-watchlist" aria-selected="false" class="tab-btn" data-panel="panel-watchlist">12-Ticker Watchlist</button>
+          </div>
+          <span id="quoteSourceBadge" class="meta-tag">Catalog + Live FX</span>
+        </div>
+
+        <!-- TAB 1: Setup Screener & 0-100 Score -->
+        <div id="panel-screener" role="tabpanel" aria-labelledby="tab-btn-screener" class="tab-panel">
+          <div class="ticker-banner">
+            <div>
+              <div class="ticker-head">
+                <h2 id="tickerTitle">NVDA — NVIDIA Corp.</h2>
+                <span id="tickerSectorChip" class="chip">Semiconductors · vs. SMH</span>
+              </div>
+              <p id="tickerHeadline" class="headline-text">—</p>
+            </div>
+            <div class="spot-cluster">
+              <span class="spot-label">Spot / ATH / Target</span>
+              <strong id="spotSummary">—</strong>
+            </div>
+          </div>
+
+          <div class="screener-grid">
+            <article class="subcard">
+              <h3>Risk-Reward &amp; Breakeven Price Ladder</h3>
+              <p class="subcard-sub">Visualizes your Stop-Loss, Entry, True Fee+FX Breakeven, Street Target, and Take-Profit</p>
+              <svg id="ladderSvg" viewBox="0 0 460 155" role="img" aria-label="Trade price ladder chart"></svg>
+            </article>
+
+            <article class="subcard">
+              <h3>Sector Relative Strength (Stock vs. Sector ETF)</h3>
+              <p class="subcard-sub">Is this stock leading or lagging its sector over 1-Month and 3-Month horizons?</p>
+              <svg id="sectorSvg" viewBox="0 0 460 155" role="img" aria-label="Sector relative performance bar chart"></svg>
+            </article>
+          </div>
+
+          <div class="pillars-section">
+            <div class="panel-head compact">
+              <h3>5-Pillar Conviction Breakdown (0–100)</h3>
+              <span class="meta-tag">Transparent Weighted Model</span>
+            </div>
+            <div id="pillarList" class="pillar-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 2: FX Trade Journal -->
+        <div id="panel-journal" role="tabpanel" aria-labelledby="tab-btn-journal" class="tab-panel" hidden>
+          <div class="journal-kpis">
+            <div class="jkpi"><span>Net Home P&amp;L</span><strong id="jNetPnl">—</strong></div>
+            <div class="jkpi"><span>Stock Alpha P&amp;L</span><strong id="jStockPnl">—</strong></div>
+            <div class="jkpi"><span>FX Translation P&amp;L</span><strong id="jFxPnl">—</strong></div>
+            <div class="jkpi"><span>Fees &amp; FX Spread</span><strong id="jFeesPnl">—</strong></div>
+            <div class="jkpi"><span>Win Rate / PF</span><strong id="jWinPf">—</strong></div>
+          </div>
+
+          <article class="subcard chart-card">
+            <div class="panel-head compact">
+              <div>
+                <h3>Cumulative P&amp;L: Stock Alpha Only vs. FX-Adjusted Net (<span id="jChartCurr">HUF</span>)</h3>
+                <p class="subcard-sub">Exposes how USD/Home FX moves and fees impact your real equity curve</p>
+              </div>
+              <div class="chart-actions">
+                <label class="btn btn-secondary btn-sm" for="journalCsvImport">Import CSV</label>
+                <input id="journalCsvImport" type="file" accept=".csv" hidden />
+                <button id="journalCsvExport" type="button" class="btn btn-secondary btn-sm">Export CSV</button>
+              </div>
+            </div>
+            <svg id="equitySvg" viewBox="0 0 820 220" role="img" aria-label="Cumulative equity curve chart"></svg>
+          </article>
+
+          <form id="tradeForm" class="trade-form" novalidate>
+            <div class="trade-form-grid">
+              <input id="trDate" type="date" value="2026-12-26" required aria-label="Trade date" />
+              <input id="trSymbol" type="text" placeholder="Ticker (NVDA)" maxlength="10" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,9}" required aria-label="Ticker" />
+              <select id="trSide" aria-label="Side"><option value="LONG">LONG</option><option value="SHORT">SHORT</option></select>
+              <input id="trShares" type="number" min="1" step="1" placeholder="Shares" required aria-label="Shares" />
+              <input id="trEntryUsd" type="number" min="0.01" step="0.01" placeholder="Entry $" required aria-label="Entry USD" />
+              <input id="trExitUsd" type="number" min="0.01" step="0.01" placeholder="Exit $" required aria-label="Exit USD" />
+              <input id="trEntryFx" type="number" min="0.01" step="0.01" placeholder="Entry FX" required aria-label="Entry FX" />
+              <input id="trExitFx" type="number" min="0.01" step="0.01" placeholder="Exit FX" required aria-label="Exit FX" />
+              <input id="trNotes" type="text" maxlength="120" placeholder="Setup thesis / notes" aria-label="Trade notes" />
+              <button type="submit" class="btn btn-primary btn-sm">Add Trade</button>
+            </div>
+          </form>
+
+          <div tabindex="0" role="region" aria-labelledby="journal-table-caption" class="table-wrapper">
+            <table class="data-table">
+              <caption id="journal-table-caption" class="visually-hidden">FX-Decomposed Trade Journal</caption>
+              <thead>
+                <tr>
+                  <th>Trade</th>
+                  <th>Qty &amp; USD Entry→Exit</th>
+                  <th>Entry→Exit FX</th>
+                  <th>Stock Alpha</th>
+                  <th>FX P&amp;L</th>
+                  <th>Fees</th>
+                  <th>Net Home P&amp;L</th>
+                  <th>Notes</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="journalTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 3: 12-Ticker Watchlist -->
+        <div id="panel-watchlist" role="tabpanel" aria-labelledby="tab-btn-watchlist" class="tab-panel" hidden>
+          <div tabindex="0" role="region" aria-labelledby="watchlist-caption" class="table-wrapper">
+            <table class="data-table">
+              <caption id="watchlist-caption" class="visually-hidden">12 US Equity Benchmarks with Sector Relative Strength and Setup Scores</caption>
+              <thead>
+                <tr>
+                  <th>Ticker</th>
+                  <th>Spot</th>
+                  <th>From ATH</th>
+                  <th>Street Target</th>
+                  <th>Beta / ATR</th>
+                  <th>1M vs. Sector</th>
+                  <th>Earnings</th>
+                  <th>Score</th>
+                  <th>Load</th>
+                </tr>
+              </thead>
+              <tbody id="watchlistTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <strong>PositionPulse</strong> · Built for Global FinTech Innovation Challenge 2026 · Hardened CSP &amp; Zero-XSS DOM · Live ECB FX + Sector-Relative Alpha Engine
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
